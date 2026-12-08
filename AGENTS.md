@@ -28,10 +28,13 @@ The store under `~/.local/share/dacode-todo/` holds this repo's
 nodes; the pre-cutover markdown board is not part of the public tree;
 session tracking runs through the wired `todo-mcp_*` tools, and the
 live epic's handover lives under `docs/implementation/handover/`.
-The live epic is E18, public-tree hygiene and the history restart
-(D30, signed 2026-11-08): the tree carries no vendor or
-internal-project detail, and the history restarts as one root commit
-whose first release is v0.1.2 (`docs/implementation/handover/E18.md`).
+The live epic is E19, tracker v2 — session-state integrity and tracker
+ergonomics (the user's 2026-12-08 six-item report; D31–D34 signed):
+status aliases and auto-unblocking, waves, handovers and search
+(`docs/implementation/handover/E19.md`). E18, public-tree hygiene and
+the history restart (D30, signed 2026-11-08), is closed: the tree
+carries no vendor or internal-project detail, and the history restarts
+as one root commit whose first release is v0.1.2.
 The current picture is a query, not a paragraph: `todo-mcp --root
 ~/.local/share/dacode-todo progress --json`. §12 holds one open item,
 D28 (Windows support), gating only the Windows release target; every

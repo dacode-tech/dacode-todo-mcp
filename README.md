@@ -15,7 +15,9 @@ two readers can disagree about the answer.
 This server keeps the semantics and makes the questions
 machine-answerable. Tasks are typed nodes (`task`, `gate`, `finding`,
 `debt`); dependencies are typed `blocks` edges (cycle-checked at write
-time); decisions are dossiers that gate the work they block; every
+time); decisions are dossiers that gate the work they block; waves
+group tasks across epics for parallel worktree lanes; handovers record
+a session's state against an epic or a wave; every
 mutation is validated against a closure discipline — closing a task
 without evidence is an error, blocking one without a note is an error,
 signing a decision without a resolution is an error. The board's
@@ -177,27 +179,34 @@ todo-mcp repair --root ~/.local/share/dacode-todo --repo dacode --dry-run
 
 ## The tool surface
 
-Twenty-seven tools over stdio, grouped: the registry
-(`repo_register`/`repo_list`/`repo_show`/`repo_set_path`), epics, task
-CRUD and listing (`task_list` filters by epic, status, kind and
+Thirty-three tools over stdio, grouped: the registry
+(`repo_register`/`repo_list`/`repo_show`/`repo_set_path`), epics, waves
+(`wave_add`/`wave_list`/`wave_update` — the repo-scoped parallel-work
+grouping, one optional wave per task), task CRUD and listing
+(`task_list` filters by epic, wave, status, kind and
 deferred-readiness, each row carrying its `blocked_by` blockers), the
 `blocks`/`relates` edges (`task_link`/`task_unlink`), the questions the
-system exists for (`next_task`, `next_items`, `status_summary`),
-decision dossiers, registered documents for stable citation,
-`graph_show` (a complete handover dump of the graph), `import_md`, and
-the opt-in rewards reflection (`reward_reflect`).
+system exists for (`next_task`, `next_items`, `status_summary` — each
+taking an optional `wave` beside `epic`), decision dossiers, handover
+recordings (`handover_add`/`handover_show`/`handover_list` — the
+five-field session state, scoped to an epic or a wave), registered
+documents for stable citation, `graph_show` (a complete handover dump
+of the graph), `import_md`, and the opt-in rewards reflection
+(`reward_reflect`).
 Writes return the new state, so a client never needs a
 read-after-write round trip; errors are structured data with stable
 codes, never bare strings.
 
 **Work streams**: every selection tool takes an `epic` parameter, and
-the server's base instructions (delivered at initialize, so every
-session of every adopted repo receives them) carry the rule — a
-session assigned one epic passes it on every selection call, and
-parallel sessions scoped to different epics of one repository never
-cross. There is deliberately no flag or server-side default: the
-global mcp entry serves every session the same command, so a flag
-cannot vary per session.
+the selection tools plus `graph_show` take an optional `wave` beside
+it — the two AND when both are given, for parallel worktree lanes. The
+server's base instructions (delivered at initialize, so every session
+of every adopted repo receives them) carry the rule — a session
+assigned one epic passes it on every selection call, and parallel
+sessions scoped to different epics of one repository never cross.
+There is deliberately no flag or server-side default: the global mcp
+entry serves every session the same command, so a flag cannot vary per
+session.
 
 **Tool failures**: the same base instructions carry the recovery rule.
 Tool arguments are strict JSON — every string value quoted, enum
