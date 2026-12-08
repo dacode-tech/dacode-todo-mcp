@@ -554,8 +554,8 @@ silently dropped rather than reported.
 the whole picture: with no arguments, every registered repo in
 sorted-slug order; with `repo`, that repo; with `epic`, that epic's
 subtree plus the decisions gating it; with `wave`, that wave's member
-tasks plus its handover, the members still grouped under their epics
-(D32/D33). Output: nodes grouped by epic in §5.2
+tasks plus the decisions gating them and its handover, the members still
+grouped under their epics (D32/D33). Output: nodes grouped by epic in §5.2
 canonical order, each node carrying its `blocked_by`/`blocks` id
 lists — dependencies explicit per node, no separate edge table to
 join — plus status, kind, priority and references. Wire format is
