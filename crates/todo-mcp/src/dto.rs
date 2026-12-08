@@ -28,6 +28,12 @@
 //! every use site inline (never a `$defs` entry), where the schema
 //! module's flatten post-pass renders them in the flat idiom — the
 //! presentation t88 pinned.
+//!
+//! Over the 600-line target by recorded exception (D31): the status
+//! alias deserializer lives beside the mirror it feeds, so the
+//! canonical-output/alias-input boundary reads in one place; the split,
+//! when the file next grows, is the status vocabulary pair into its own
+//! module.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -37,7 +43,7 @@ use todo_domain::{
 };
 
 /// The wire mirror of the task/epic lifecycle status (§3, D9): `open`, `in_work`, `blocked`, `deferred`, `closed`, `wontfix`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(inline)]
 pub(crate) enum StatusDto {
@@ -64,6 +70,42 @@ impl From<Status> for StatusDto {
             Status::Deferred => Self::Deferred,
             Status::Closed => Self::Closed,
             Status::Wontfix => Self::Wontfix,
+        }
+    }
+}
+
+/// The input side of the vocabulary, D31's alias: the six canonical
+/// spellings are accepted exactly, and `in_progress` — with hyphen,
+/// space, case or no-separator variants — reads as `in_work`. Parsing
+/// happens here, at the tool boundary, so the domain's `Status` and
+/// every persisted event keep one spelling — an alias can never reach
+/// the log. The error is serde's `unknown_variant`, so the wire's
+/// "expected one of ..." text is unchanged.
+impl<'de> Deserialize<'de> for StatusDto {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        match raw.as_str() {
+            "open" => Ok(Self::Open),
+            "in_work" => Ok(Self::InWork),
+            "blocked" => Ok(Self::Blocked),
+            "deferred" => Ok(Self::Deferred),
+            "closed" => Ok(Self::Closed),
+            "wontfix" => Ok(Self::Wontfix),
+            _ => {
+                let normalized = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+                match normalized.as_str() {
+                    "in_progress" | "inprogress" => Ok(Self::InWork),
+                    _ => Err(serde::de::Error::unknown_variant(
+                        &raw,
+                        &[
+                            "open", "in_work", "blocked", "deferred", "closed", "wontfix",
+                        ],
+                    )),
+                }
+            }
         }
     }
 }
@@ -585,6 +627,47 @@ impl From<DeferredSummary> for DeferredDto {
         Self {
             total: deferred.total,
             ready: deferred.ready,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StatusDto;
+
+    #[test]
+    fn input_aliases_canonicalize_to_in_work() {
+        for raw in [
+            "in_progress",
+            "in-progress",
+            "in progress",
+            "IN_PROGRESS",
+            "inprogress",
+            "INPROGRESS",
+            " in_progress ",
+        ] {
+            let parsed: StatusDto = serde_json::from_value(serde_json::json!(raw)).unwrap();
+            assert_eq!(parsed, StatusDto::InWork, "{raw:?}");
+        }
+        for (raw, expected) in [
+            ("open", StatusDto::Open),
+            ("in_work", StatusDto::InWork),
+            ("blocked", StatusDto::Blocked),
+            ("deferred", StatusDto::Deferred),
+            ("closed", StatusDto::Closed),
+            ("wontfix", StatusDto::Wontfix),
+        ] {
+            let parsed: StatusDto = serde_json::from_value(serde_json::json!(raw)).unwrap();
+            assert_eq!(parsed, expected, "{raw:?}");
+        }
+        // The narrow boundary: only the alias folds case/separators; the
+        // canonical spellings are exact, and `pending` is not forgiven.
+        for raw in ["pending", "OPEN", "In_Work", " open ", "in_work "] {
+            let error = serde_json::from_value::<StatusDto>(serde_json::json!(raw)).unwrap_err();
+            assert!(
+                error.to_string().contains("unknown variant"),
+                "{raw:?}: {error}"
+            );
         }
     }
 }

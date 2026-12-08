@@ -58,7 +58,10 @@ mod protocol {
         and `decision_show`. Closing a task requires \
         `verify` and `evidence`; `blocked` and \
         `deferred` require a `note`; signing a decision requires a \
-        `resolution`. Writes return the new state. Errors carry a stable code \
+        `resolution`. Status spellings are `open`, `in_work`, `blocked`, \
+        `deferred`, `closed` and `wontfix`. `blocked` is for external holds — \
+        a dependency is a `blocks` edge on an `open` or `in_work` task, and a \
+        blocked task reopens when its last blocker finishes. Writes return the new state. Errors carry a stable code \
         in `structuredContent.code` — branch on the code, never parse the \
         message. Tool arguments are strict JSON — every string value quoted, \
         enum spellings exactly as the schema lists them. If a call fails, read \

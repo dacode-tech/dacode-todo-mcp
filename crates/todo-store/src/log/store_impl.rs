@@ -15,8 +15,8 @@
 use std::fs;
 
 use todo_domain::{
-    BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug, RewardInput,
-    RewardsConfig, Size, Task, TaskId, Timestamp,
+    BlockEnd, BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug,
+    RewardInput, RewardsConfig, Size, Status, Task, TaskId, Timestamp,
 };
 use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft};
 
@@ -47,6 +47,50 @@ impl JsonlStore {
             Some(path) => config::load(path),
             None => Ok(None),
         }
+    }
+
+    /// D31's reopen sweep: after the write that finished `finished`, every
+    /// stored `blocked` task that endpoint directly held — its own edge
+    /// or its epic's decision gate — and whose every predecessor is now
+    /// finished is reopened to `open` with its note cleared. One
+    /// `task_update` per task, ascending by task id, all carrying the
+    /// finishing write's audit instant.
+    ///
+    /// Scoping to the endpoint is deliberate: an unrelated terminal
+    /// write does not reopen a task whose predecessors happened to be
+    /// finished earlier (an external hold marked `blocked` after its
+    /// edges finished stays blocked), while a retry of the same terminal
+    /// update still heals a crash between the lines. The sweep reads the
+    /// graph the primary event already left behind, so the set is the
+    /// same on replay of the same bytes. An append failure here is the
+    /// ordinary session-fatal io state (the module docs): a crash
+    /// between the finishing line and a reopen line leaves that task
+    /// blocked until the endpoint is written again — no corruption, the
+    /// U77 window's shape.
+    fn unblock_dependents(
+        &mut self,
+        finished: &BlockEnd,
+        at: &Timestamp,
+    ) -> Result<(), StoreError> {
+        let ids = self.graph.unblockable_dependents(finished);
+        for id in ids {
+            let patch = TaskPatch {
+                status: Some(Status::Open),
+                note: Some(None),
+                ..TaskPatch::default()
+            };
+            self.graph
+                .update_task(id.clone(), at.clone(), |task| {
+                    apply_task_patch(task, &patch)
+                })
+                .map_err(StoreError::Domain)?;
+            self.append(&Event::TaskUpdate {
+                ts: at.clone(),
+                id,
+                patch,
+            })?;
+        }
+        Ok(())
     }
 }
 
@@ -252,10 +296,13 @@ impl Store for JsonlStore {
             .update_task(id, at.clone(), |task| apply_task_patch(task, &patch))
             .map_err(StoreError::Domain)?;
         self.append(&Event::TaskUpdate {
-            ts: at,
+            ts: at.clone(),
             id: event_id,
             patch,
         })?;
+        if task.status.is_terminal() {
+            self.unblock_dependents(&BlockEnd::Task(task.id.clone()), &at)?;
+        }
         Ok(task)
     }
 
@@ -312,7 +359,10 @@ impl Store for JsonlStore {
             _ => None,
         };
         if let Some(reward) = &granted {
-            self.append(&Event::reward_grant(at, event_id, reward))?;
+            self.append(&Event::reward_grant(at.clone(), event_id, reward))?;
+        }
+        if task.status.is_terminal() {
+            self.unblock_dependents(&BlockEnd::Task(task.id.clone()), &at)?;
         }
         Ok(TaskClosure {
             task,
@@ -361,10 +411,13 @@ impl Store for JsonlStore {
             })
             .map_err(StoreError::Domain)?;
         self.append(&Event::DecisionUpdate {
-            ts: at,
+            ts: at.clone(),
             id: event_id,
             patch,
         })?;
+        if decision.status.is_resolved() {
+            self.unblock_dependents(&BlockEnd::Decision(decision.id.clone()), &at)?;
+        }
         Ok(decision)
     }
 

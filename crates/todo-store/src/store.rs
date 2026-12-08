@@ -207,6 +207,15 @@ pub trait Store {
     /// closure that goes through here — the importer's historical
     /// closures and the replay path's own semantics both rely on that.
     /// A live closure that should grant goes through [`Store::close_task`].
+    ///
+    /// A patch whose result is terminal (`closed`/`wontfix`) also runs
+    /// D31's reopen sweep: every stored `blocked` task this task
+    /// directly held — its own incoming edge or its epic's decision
+    /// gate — and whose every predecessor is now finished is reopened
+    /// to `open` with its note cleared, one `task_update` each in
+    /// ascending task-id order, after the primary line and before the
+    /// call answers. An external hold, with no predecessor to release,
+    /// never reopens this way.
     fn update_task(
         &mut self,
         id: TaskId,
@@ -236,6 +245,9 @@ pub trait Store {
     /// Returns [`TaskClosure`]: the task's new state and the reward
     /// granted, if any — the closure response's reward line is the
     /// server's to render (§15).
+    ///
+    /// On a terminal result the call also runs D31's reopen sweep —
+    /// [`Store::update_task`]'s side effect — after the reward line.
     fn close_task(
         &mut self,
         id: TaskId,
@@ -262,6 +274,12 @@ pub trait Store {
     /// Patches a decision and appends its `decision_update` line; `at`
     /// becomes the node's `updated`. Signing it changes no edge: its
     /// `blocks` edges simply stop gating (§3/D10).
+    ///
+    /// A patch whose result is resolved (`signed`/`superseded`) also
+    /// runs D31's reopen sweep, the same side effect as
+    /// [`Store::update_task`]: every stored `blocked` task this
+    /// decision directly held — a task edge or an epic gate — and whose
+    /// every predecessor is now finished reopens to `open`.
     fn update_decision(
         &mut self,
         id: DecisionId,

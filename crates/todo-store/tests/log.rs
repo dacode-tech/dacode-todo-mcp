@@ -13,7 +13,8 @@
 //! (P-LIVE-002). The suite is split by responsibility: `log/fixtures.rs`
 //! holds the builders, the scripted timeline and the byte-splicing
 //! helpers, `log/replay.rs` the replay, golden, determinism and
-//! write-contract tests, and `log/corrupt.rs` §4.3's corruption tests.
+//! write-contract tests, `log/corrupt.rs` §4.3's corruption tests, and
+//! `log/unblock.rs` D31's reopen sweep.
 
 #![cfg_attr(
     test,
@@ -34,4 +35,5 @@ mod log {
     mod corrupt;
     mod fixtures;
     mod replay;
+    mod unblock;
 }

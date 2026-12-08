@@ -207,6 +207,40 @@ impl Graph {
             && self.ends_finished(&self.blocked_by(&BlockEnd::Epic(task.epic.clone())))
     }
 
+    /// The tasks the finished predecessor `finished` releases (D31): every
+    /// stored `blocked` task that endpoint directly held — it is one of
+    /// the task's own incoming `blocks` edges or one of its epic's
+    /// decision gates — and whose every predecessor is now finished, by
+    /// the same [`Graph::is_until_satisfied`] predicate the selection's
+    /// edge half uses. Ascending by task id, the order the store appends
+    /// its reopen lines in.
+    ///
+    /// The "directly held" clause is what keeps the sweep tied to the
+    /// write that finished the predecessor: an unrelated terminal write
+    /// does not reopen a task whose predecessors happened to be finished
+    /// earlier, so an external hold marked `blocked` after its edges
+    /// finished stays blocked until that endpoint itself is written
+    /// again (the retry that heals a crash between the lines). It also
+    /// keeps a task with no predecessors out — it holds no endpoint to
+    /// match. `deferred` is deliberately absent: D9's explicit-reopen
+    /// rule stands. The write side reopens the returned ids to `open`
+    /// with the note cleared.
+    pub fn unblockable_dependents(&self, finished: &BlockEnd) -> Vec<TaskId> {
+        self.tasks()
+            .filter(|task| {
+                task.status == Status::Blocked
+                    && (self
+                        .blocked_by(&BlockEnd::Task(task.id.clone()))
+                        .contains(finished)
+                        || self
+                            .blocked_by(&BlockEnd::Epic(task.epic.clone()))
+                            .contains(finished))
+                    && self.is_until_satisfied(&task.id)
+            })
+            .map(|task| task.id.clone())
+            .collect()
+    }
+
     /// The shared walk of one scope's derived list: the first
     /// actionable id, and the summary counted over the same list.
     fn select_from(&self, order: &[TaskId]) -> NextTask {

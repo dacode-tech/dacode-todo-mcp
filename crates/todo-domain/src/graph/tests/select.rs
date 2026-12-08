@@ -294,6 +294,81 @@ fn select_blocked_and_deferred_are_never_actionable_whatever_their_edges_say() {
 }
 
 #[test]
+fn select_unblockable_dependents_are_released_by_the_finished_endpoint() {
+    // D31's reopen set: blocked, the finished endpoint is one of its
+    // predecessors, and every predecessor is finished. An external hold
+    // has no endpoint to match; deferred keeps its explicit-reopen rule.
+    let mut graph = graph_with_epics(2);
+    graph.insert_task(task_node(1, 1, Status::Open)).unwrap();
+    graph.insert_task(task_node(2, 1, Status::Blocked)).unwrap();
+    graph.link_blocks(task_edge(1, 2)).unwrap();
+    graph.insert_task(task_node(3, 2, Status::Blocked)).unwrap();
+
+    assert!(
+        graph
+            .unblockable_dependents(&BlockEnd::Task(task_id(1)))
+            .is_empty()
+    );
+
+    close_task(&mut graph, 1, at(9));
+    assert_eq!(
+        graph.unblockable_dependents(&BlockEnd::Task(task_id(1))),
+        vec![task_id(2)]
+    );
+    // An unrelated endpoint releases nothing, even though U2's edge is
+    // finished: the sweep follows the write that finished it.
+    assert!(
+        graph
+            .unblockable_dependents(&BlockEnd::Task(task_id(99)))
+            .is_empty()
+    );
+
+    // A second, still-open predecessor holds U4; the external U3 stays.
+    graph.insert_task(task_node(4, 2, Status::Blocked)).unwrap();
+    graph.insert_task(task_node(5, 2, Status::Open)).unwrap();
+    graph.link_blocks(task_edge(5, 4)).unwrap();
+    assert_eq!(
+        graph.unblockable_dependents(&BlockEnd::Task(task_id(1))),
+        vec![task_id(2)]
+    );
+
+    // Deferred is never in the set, however its edges say.
+    graph
+        .update_task(task_id(2), at(10), |task| {
+            task.status = Status::Deferred;
+            task.note = Some("later".to_owned());
+        })
+        .unwrap();
+    assert!(
+        graph
+            .unblockable_dependents(&BlockEnd::Task(task_id(1)))
+            .is_empty()
+    );
+
+    // The epic gate is a predecessor too: signing it releases the
+    // blocked task under the epic, while U4's open own edge still holds.
+    graph
+        .insert_decision(decision_node(1, DecisionStatus::Open))
+        .unwrap();
+    graph.link_blocks(gate_epic(1, 2)).unwrap();
+    assert!(
+        graph
+            .unblockable_dependents(&BlockEnd::Decision(decision_id(1)))
+            .is_empty()
+    );
+    graph
+        .update_decision(decision_id(1), at(11), |decision| {
+            decision.status = DecisionStatus::Signed;
+            decision.resolution = Some("signed by the user".to_owned());
+        })
+        .unwrap();
+    assert_eq!(
+        graph.unblockable_dependents(&BlockEnd::Decision(decision_id(1))),
+        vec![task_id(3)]
+    );
+}
+
+#[test]
 fn select_nothing_actionable_is_an_answer_not_an_error() {
     // §6.1's code list is closed and has no code for "nothing
     // actionable": every shape below answers, none errs.

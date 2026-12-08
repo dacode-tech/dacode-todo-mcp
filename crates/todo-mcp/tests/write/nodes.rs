@@ -607,6 +607,126 @@ fn task_update_patches_three_state_and_reparents() {
 }
 
 // =================================================================
+// D31 — the status-input aliases
+// =================================================================
+
+/// The tool boundary's alias (D31 part 1): `in_progress`, its hyphen and
+/// space spellings and any case answer the canonical `in_work`, while
+/// the store keeps that one spelling; an unknown spelling is still the
+/// vocabulary fault.
+#[test]
+fn status_aliases_answer_the_canonical_in_work() {
+    let root = fixture();
+    let driven = drive(
+        root.path(),
+        &[
+            call(
+                2,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U3","status":"in_progress"}"#,
+            ),
+            call(
+                3,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U4","status":"in-progress"}"#,
+            ),
+            call(
+                4,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U5","status":"IN PROGRESS"}"#,
+            ),
+            call(
+                5,
+                "task_add",
+                r#"{"repo":"fixture","epic":"fixture:E1","kind":"task","title":"Alias add","body":"","status":"in_progress","verify":"cargo test"}"#,
+            ),
+            call(6, "task_list", r#"{"repo":"fixture","status":"in_work"}"#),
+            call(
+                7,
+                "task_list",
+                r#"{"repo":"fixture","status":"in_progress"}"#,
+            ),
+            call(
+                8,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U3","status":"nope"}"#,
+            ),
+        ],
+    );
+    for (response, id) in [
+        (&driven.responses[0], "fixture:U3"),
+        (&driven.responses[1], "fixture:U4"),
+        (&driven.responses[2], "fixture:U5"),
+    ] {
+        let body = structured(response);
+        assert_eq!(body["id"], id, "{response}");
+        assert_eq!(body["status"], "in_work", "{response}");
+    }
+    // The add path and the filter path read the alias too; every answer
+    // keeps the canonical spelling.
+    let added = structured(&driven.responses[3]);
+    assert_eq!(added["status"], "in_work", "{}", driven.responses[3]);
+    // The filter path reads the alias too: the two listings answer the
+    // same bytes (the listing rows carry no status field of their own).
+    assert_eq!(
+        structured(&driven.responses[4]),
+        structured(&driven.responses[5]),
+        "the in_work and in_progress filters agree"
+    );
+    assert!(
+        driven.responses[6].contains("unknown variant `nope`"),
+        "{}",
+        driven.responses[6]
+    );
+    let store = reopened(root.path());
+    for id in ["fixture:U3", "fixture:U4", "fixture:U5", "fixture:U22"] {
+        let task = store
+            .graph()
+            .task(&id.parse().unwrap())
+            .expect("the task is on disk");
+        assert_eq!(task.status, Status::InWork, "{id}");
+    }
+}
+
+/// D31 part 2 over the wire: a blocked task with a `blocks`
+/// predecessor reopens when the predecessor closes, its note cleared.
+#[test]
+fn a_blocked_task_reopens_when_its_last_blocker_closes() {
+    let root = fixture();
+    let driven = drive(
+        root.path(),
+        &[
+            call(
+                2,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U10","status":"blocked","note":"waiting on U9"}"#,
+            ),
+            call(
+                3,
+                "task_link",
+                r#"{"repo":"fixture","edge":"blocks","from":"fixture:U9","to":"fixture:U10"}"#,
+            ),
+            call(
+                4,
+                "task_update",
+                r#"{"repo":"fixture","task":"fixture:U9","status":"closed","evidence":"the runway landed"}"#,
+            ),
+            call(5, "task_show", r#"{"repo":"fixture","task":"fixture:U10"}"#),
+        ],
+    );
+    let shown = structured(&driven.responses[3]);
+    assert_eq!(shown["status"], "open", "{}", driven.responses[3]);
+    assert!(shown["note"].is_null(), "{}", driven.responses[3]);
+    let store = reopened(root.path());
+    let task = store
+        .graph()
+        .task(&"fixture:U10".parse().unwrap())
+        .expect("U10 is on disk");
+    assert_eq!(task.status, Status::Open);
+    assert_eq!(task.note, None);
+}
+
+// =================================================================
 // The patch round trip
 // =================================================================
 
