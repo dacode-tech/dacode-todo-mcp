@@ -15,8 +15,9 @@
 //! `write/edges.rs` the edge cluster's, `write/rewards.rs` the
 //! rewards surface's (U62 — its own fixture, because the shared
 //! fixture must stay configless: its goldens pin the inert root),
-//! `write/waves.rs` the wave family's and the task wave field's, and
-//! later clusters add sibling files under `write/` — no `mod.rs` in
+//! `write/waves.rs` the wave family's and the task wave field's,
+//! `write/handovers.rs` the handover family's (D33), and later
+//! clusters add sibling files under `write/` — no `mod.rs` in
 //! the directory (P-LIVE-004). Every test lists as
 //! `write::nodes::…` / `write::edges::…` / `write::rewards::…` so
 //! the module-path filter
@@ -42,6 +43,7 @@ use std::str::FromStr;
 
 mod write {
     mod edges;
+    mod handovers;
     mod nodes;
     mod rewards;
     mod waves;

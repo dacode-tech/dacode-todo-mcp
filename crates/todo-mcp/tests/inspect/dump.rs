@@ -90,6 +90,17 @@ fn the_dump_parses_back_through_the_store_codec() {
     assert_eq!(parsed.waves.len(), 1);
     assert_eq!(parsed.waves[0].id.to_string(), "camera:W1");
     assert_eq!(parsed.counters.wave, 1);
+    // The handover node and its counter are in the document (D33) —
+    // the same audit gap U113's wave lesson closed, one kind later.
+    assert_eq!(parsed.handovers.len(), 1);
+    assert_eq!(parsed.handovers[0].id.to_string(), "camera:H1");
+    assert_eq!(
+        parsed.handovers[0].scope,
+        todo_domain::HandoverScope::Epic {
+            id: "camera:E1".parse().unwrap()
+        }
+    );
+    assert_eq!(parsed.counters.handover, 1);
     assert_eq!(
         parsed
             .tasks

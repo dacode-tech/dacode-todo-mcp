@@ -48,9 +48,9 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 use todo_domain::EpicId;
 use todo_domain::{
-    BlocksEdge, Confidence, Date, DecisionDraft, DecisionStatus, DocDraft, EpicDraft, Priority,
-    Reference, ReferenceKind, References, Repo, RepoSlug, Status, TaskDraft, TaskKind, Timestamp,
-    WaveDraft,
+    BlocksEdge, Confidence, Date, DecisionDraft, DecisionStatus, DocDraft, EpicDraft,
+    HandoverDraft, HandoverScope, Priority, Reference, ReferenceKind, References, Repo, RepoSlug,
+    Status, TaskDraft, TaskKind, Timestamp, WaveDraft,
 };
 use todo_store::{DataRoot, Store};
 
@@ -327,6 +327,9 @@ fn reference(kind: ReferenceKind, target: &str, note: Option<&str>) -> Reference
 /// - **D3** is signed and gates U10 — a finished decision predecessor
 ///   a listed row records; **S1** is a doc; U1↔U6 is a `relates`
 ///   annotation.
+/// - **H1** scopes to E1, **H2** to W1 and **H3** to E2 (D33): the
+///   list order H1, H3, H2 is scope order, not creation order, and
+///   H2 is the wave scope's latest recording.
 #[allow(dead_code)]
 fn build_fixture(root: &DataRoot) {
     let mut store = root
@@ -386,6 +389,55 @@ fn build_fixture(root: &DataRoot) {
             ts("2026-10-01T08:03:45Z"),
         )
         .expect("W2 lands");
+
+    // Three recordings (D33): H1 scoped to E1, H2 to W1 and H3 to E2.
+    // The third is deliberate: its epic scope sorts before W1's even
+    // though its H id is later, so `handover_list`'s §10 order
+    // (H1, H3, H2) is distinguishable from creation order.
+    let handover = |scope: HandoverScope, workspace: &str, landed: &str| HandoverDraft {
+        scope,
+        workspace: workspace.to_owned(),
+        landed: landed.to_owned(),
+        next_step: "the next slice".to_owned(),
+        blocked_on: "nothing".to_owned(),
+        unverified: "the wire answers".to_owned(),
+    };
+    store
+        .add_handover(
+            handover(
+                HandoverScope::Epic {
+                    id: bring_up.id.clone(),
+                },
+                "main, at f1xst1; the bring-up epic",
+                "the sensor bring-up landed",
+            ),
+            ts("2026-10-01T08:03:50Z"),
+        )
+        .expect("H1 lands");
+    store
+        .add_handover(
+            handover(
+                HandoverScope::Wave {
+                    id: wave_one.id.clone(),
+                },
+                "main, at f1xst1; the sensor lane",
+                "the cross-epic lane landed",
+            ),
+            ts("2026-10-01T08:03:55Z"),
+        )
+        .expect("H2 lands");
+    store
+        .add_handover(
+            handover(
+                HandoverScope::Epic {
+                    id: runway.id.clone(),
+                },
+                "main, at f1xst1; the runway epic",
+                "the runway landed",
+            ),
+            ts("2026-10-01T08:04:00Z"),
+        )
+        .expect("H3 lands");
 
     // D1 gates the epic AND U3 directly — the dedup case: a task gated
     // by the same decision both ways lists it once, in the own-edges

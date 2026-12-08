@@ -122,9 +122,12 @@ const INSTRUCTIONS: &str = "You are connected to a deterministic task-graph serv
     work across epics: `wave_add`, `wave_list` and `wave_update` manage \
     them; `next_task`, `next_items`, `task_list`, `status_summary` and \
     `graph_show` take a `wave` scope beside `epic`, and a task carries \
-    at most one `wave`. One epic's subtree is \
-    `graph_show` with the `epic` parameter — there is no `epic_show` \
-    tool; the per-node shows are `repo_show`, `task_show` and \
+    at most one `wave`. Handovers record session state: `handover_add` \
+    records one against exactly one scope — an `epic` or a `wave`, never \
+    both; `handover_show` answers the latest recording for a scope, and \
+    `handover_list` lists a repo's recordings by scope. One epic's \
+    subtree is `graph_show` with the `epic` parameter — there is no \
+    `epic_show` tool; the per-node shows are `repo_show`, `task_show` and \
     `decision_show`. Closing a task requires \
     `verify` and `evidence`; `blocked` and \
     `deferred` require a `note`; signing a decision requires a \
@@ -279,14 +282,13 @@ impl TodoServer {
         // `query.rs`'s `query_router`, `listing.rs`'s
         // `listing_router`, `nodes/mod.rs`'s `nodes_router` (the mutation
         // cluster's home file, with its family modules' `docs_router`,
-        // `decisions_router` and `waves_router` — U78's split),
-        // `edges.rs`'s
-        // `edges_router`, `importer.rs`'s `import_router`,
-        // `rewards.rs`'s `rewards_router` — each cluster file owning
-        // its own block and no cluster editing another's. Merge order
-        // is wire-invisible: the router is a name-keyed map and
-        // `list_all` sorts by name (§6.3), so later clusters follow
-        // the same pattern.
+        // `decisions_router`, `waves_router` and `handovers_router` —
+        // U78's split), `edges.rs`'s `edges_router`, `importer.rs`'s
+        // `import_router`, `rewards.rs`'s `rewards_router` — each
+        // cluster file owning its own block and no cluster editing
+        // another's. Merge order is wire-invisible: the router is a
+        // name-keyed map and `list_all` sorts by name (§6.3), so later
+        // clusters follow the same pattern.
         let mut tool_router = Self::tool_router();
         tool_router.merge(Self::query_router());
         tool_router.merge(Self::listing_router());
@@ -294,6 +296,7 @@ impl TodoServer {
         tool_router.merge(Self::docs_router());
         tool_router.merge(Self::decisions_router());
         tool_router.merge(Self::waves_router());
+        tool_router.merge(Self::handovers_router());
         tool_router.merge(Self::edges_router());
         tool_router.merge(Self::import_router());
         tool_router.merge(Self::rewards_router());

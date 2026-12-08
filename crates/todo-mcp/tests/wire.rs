@@ -322,7 +322,7 @@ fn assert_carrier_shape(response: &str, expected_code: &str) {
 /// One sweep row: the tool, its otherwise-valid arguments — so the
 /// unknown repo is the row's only fault — and the uniform code the
 /// row asserts. Alphabetical by tool, the `tools/list` order.
-const SWEEP: [(&str, &str, &str); 27] = [
+const SWEEP: [(&str, &str, &str); 30] = [
     (
         "decision_add",
         r#"{"repo":"nosuch","title":"x","status":"open","options":["(a)"],"confidence":"low"}"#,
@@ -367,6 +367,17 @@ const SWEEP: [(&str, &str, &str); 27] = [
         "unknown_id",
     ),
     ("graph_show", r#"{"repo":"nosuch"}"#, "unknown_id"),
+    (
+        "handover_add",
+        r#"{"repo":"nosuch","epic":"fixture:E1","workspace":"w","landed":"l","next_step":"n","blocked_on":"b","unverified":"u"}"#,
+        "unknown_id",
+    ),
+    ("handover_list", r#"{"repo":"nosuch"}"#, "unknown_id"),
+    (
+        "handover_show",
+        r#"{"repo":"nosuch","epic":"fixture:E1"}"#,
+        "unknown_id",
+    ),
     ("next_items", r#"{"repo":"nosuch"}"#, "unknown_id"),
     ("next_task", r#"{"repo":"nosuch"}"#, "unknown_id"),
     (
@@ -464,7 +475,7 @@ fn every_tools_error_carrier_is_shaped_identically() {
 /// the stamps normalized) or clock-free (compared byte-exactly). The
 /// writes mutate the fresh fixture in this fixed sequence, so both
 /// runs see the same states and allocate the same ids.
-const TWICE_RUN: [(&str, &str, bool); 28] = [
+const TWICE_RUN: [(&str, &str, bool); 31] = [
     // The reads, over the pristine fixture — clock-free.
     ("next_task", r#"{"repo":"fixture"}"#, false),
     ("next_items", r#"{"repo":"fixture"}"#, false),
@@ -485,6 +496,12 @@ const TWICE_RUN: [(&str, &str, bool); 28] = [
     ("doc_list", r#"{"repo":"fixture"}"#, false),
     ("wave_list", r#"{"repo":"fixture"}"#, false),
     ("graph_show", r#"{}"#, false),
+    (
+        "handover_show",
+        r#"{"repo":"fixture","epic":"fixture:E1"}"#,
+        false,
+    ),
+    ("handover_list", r#"{"repo":"fixture"}"#, false),
     // The repo tools: three clock-free, `repo_register` stamped in
     // `registered_at`.
     ("repo_list", r#"{}"#, false),
@@ -520,6 +537,12 @@ const TWICE_RUN: [(&str, &str, bool); 28] = [
         "wave_update",
         r#"{"repo":"fixture","wave":"fixture:W3","title":"Third wave retitled"}"#,
         false,
+    ),
+    // The handover writer — `created` is the one stamped field.
+    (
+        "handover_add",
+        r#"{"repo":"fixture","epic":"fixture:E1","workspace":"w","landed":"l","next_step":"n","blocked_on":"b","unverified":"u"}"#,
+        true,
     ),
     // The edge writers — the echo carries no timestamp.
     (
@@ -575,7 +598,7 @@ const TWICE_RUN: [(&str, &str, bool); 28] = [
 /// request table, which is every §6 tool except `import_md` (its
 /// determinism is golden-pinned instead, in the import target) —
 /// driven twice across two fresh spawns over two fresh fixtures. The
-/// rows flagged stamped — the task/decision/doc writers, plus
+/// rows flagged stamped — the task/decision/doc/handover writers, plus
 /// `repo_register`, whose happy response carries the clock in
 /// `registered_at` — compare with the stamped values normalized;
 /// every other row compares byte-exactly. The one honest

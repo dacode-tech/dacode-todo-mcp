@@ -27,8 +27,8 @@ use std::str::FromStr;
 use tempfile::TempDir;
 use todo_domain::{
     BlocksEdge, Confidence, Date, DecisionDraft, DecisionStatus, DocDraft, EpicDraft, EpicId,
-    Priority, Reference, ReferenceKind, References, Repo, RepoSlug, Status, TaskDraft, TaskId,
-    TaskKind, Timestamp, WaveDraft,
+    HandoverDraft, HandoverScope, Priority, Reference, ReferenceKind, References, Repo, RepoSlug,
+    Status, TaskDraft, TaskId, TaskKind, Timestamp, WaveDraft,
 };
 use todo_store::{DataRoot, JsonlStore, Store, TaskPatch};
 
@@ -284,6 +284,11 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
             at("2026-09-25T15:00:00Z"),
         )
         .unwrap();
+    // One epic-scoped recording (D33), so the dump carries the handover
+    // array and a sixth counter and verify names the handover count.
+    store
+        .add_handover(golden_handover_draft(&e1.id), at("2026-09-25T15:05:00Z"))
+        .unwrap();
     store
 }
 
@@ -417,6 +422,11 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
             at("2026-09-25T15:00:00Z"),
         )
         .unwrap();
+    // One epic-scoped recording (D33), so the dump carries the handover
+    // array and a sixth counter and verify names the handover count.
+    store
+        .add_handover(golden_handover_draft(&e1.id), at("2026-09-25T15:05:00Z"))
+        .unwrap();
     store
 }
 
@@ -460,6 +470,19 @@ fn golden_wave_draft() -> WaveDraft {
         description: "Sensor bring-up and muxing side by side.".to_owned(),
         status: Status::InWork,
         references,
+    }
+}
+
+/// The golden world's one handover (D33): an epic-scoped recording with
+/// every named field populated.
+fn golden_handover_draft(epic: &EpicId) -> HandoverDraft {
+    HandoverDraft {
+        scope: HandoverScope::Epic { id: epic.clone() },
+        workspace: "main, at 49d1876; three crates.".to_owned(),
+        landed: "the sensor bring-up landed.".to_owned(),
+        next_step: "the wave scope's handover.".to_owned(),
+        blocked_on: "nothing.".to_owned(),
+        unverified: "the wire handover tools.".to_owned(),
     }
 }
 

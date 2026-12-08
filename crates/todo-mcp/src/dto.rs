@@ -2,9 +2,10 @@
 //! the domain's node and vocabulary types that every tool cluster
 //! translates through — the vocabulary enums, [`ReferenceDto`],
 //! [`TaskDto`], [`EpicDto`], [`DecisionDto`], [`DocDto`], [`WaveDto`],
-//! [`RepoDto`] and [`DeferredDto`] — the pieces the listing and
-//! mutation clusters also consume, so the node mirrors have one home
-//! instead of per-cluster copies.
+//! [`HandoverDto`], [`HandoverRowDto`], [`RepoDto`] and
+//! [`DeferredDto`] — the pieces the listing and mutation clusters also
+//! consume, so the node mirrors have one home instead of per-cluster
+//! copies.
 //!
 //! Server-local on purpose (§2): no `schemars` dependency reaches the
 //! domain, so the outputSchema a client sees is generated here, from
@@ -38,8 +39,8 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use todo_domain::{
-    Confidence, Decision, DecisionStatus, DeferredSummary, Doc, Epic, Priority, Reference,
-    ReferenceKind, Repo, Size, Status, Task, TaskKind, Wave,
+    Confidence, Decision, DecisionStatus, DeferredSummary, Doc, Epic, Handover, HandoverScope,
+    Priority, Reference, ReferenceKind, Repo, Size, Status, Task, TaskKind, Wave,
 };
 
 /// The wire mirror of the task/epic lifecycle status (§3, D9): `open`, `in_work`, `blocked`, `deferred`, `closed`, `wontfix`.
@@ -537,6 +538,91 @@ impl From<&Wave> for WaveDto {
             description: wave.description.clone(),
             status: wave.status.into(),
             references: wave.references.iter().map(ReferenceDto::from).collect(),
+        }
+    }
+}
+
+/// The wire mirror of a handover's scope (§3, D33): `{"kind":"epic","id":…}` or `{"kind":"wave","id":…}` — a validated reference to an epic or a wave, not a parent edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum HandoverScopeDto {
+    /// An epic-scoped recording.
+    Epic {
+        /// The scoped epic id, e.g. `camera:E1`.
+        id: String,
+    },
+    /// A wave-scoped recording — the cross-epic case (D33).
+    Wave {
+        /// The scoped wave id, e.g. `camera:W2`.
+        id: String,
+    },
+}
+
+impl From<&HandoverScope> for HandoverScopeDto {
+    fn from(scope: &HandoverScope) -> Self {
+        match scope {
+            HandoverScope::Epic { id } => Self::Epic { id: id.to_string() },
+            HandoverScope::Wave { id } => Self::Wave { id: id.to_string() },
+        }
+    }
+}
+
+/// The wire mirror of a handover node (§3, D33): every field, in the domain's declaration order — the scope as `{kind,id}`, the creation instant as RFC 3339, and no references field.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub(crate) struct HandoverDto {
+    /// The handover's id, e.g. `camera:H4`.
+    pub id: String,
+    /// The slug of the repository this handover belongs to.
+    pub repo: String,
+    /// The epic or wave this recording is about — a validated reference.
+    pub scope: HandoverScopeDto,
+    /// Where the session worked: branch, commit and toolchain state.
+    pub workspace: String,
+    /// What landed in the session.
+    pub landed: String,
+    /// The next step a cold session should take.
+    pub next_step: String,
+    /// What waits on the user.
+    pub blocked_on: String,
+    /// What the session did not verify.
+    pub unverified: String,
+    /// Creation time — RFC 3339 UTC with the nine-digit fraction.
+    pub created: String,
+}
+
+impl From<&Handover> for HandoverDto {
+    fn from(handover: &Handover) -> Self {
+        Self {
+            id: handover.id.to_string(),
+            repo: handover.repo.to_string(),
+            scope: HandoverScopeDto::from(&handover.scope),
+            workspace: handover.workspace.clone(),
+            landed: handover.landed.clone(),
+            next_step: handover.next_step.clone(),
+            blocked_on: handover.blocked_on.clone(),
+            unverified: handover.unverified.clone(),
+            created: handover.created.as_str().to_owned(),
+        }
+    }
+}
+
+/// One `handover_list` row (§6, D33): the recording's id, its scope and its creation instant — the shape an agent shows when a scope's history is chosen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub(crate) struct HandoverRowDto {
+    /// The handover's id, e.g. `camera:H4`.
+    pub id: String,
+    /// The epic or wave this recording is about.
+    pub scope: HandoverScopeDto,
+    /// Creation time — RFC 3339 UTC with the nine-digit fraction.
+    pub created: String,
+}
+
+impl From<&Handover> for HandoverRowDto {
+    fn from(handover: &Handover) -> Self {
+        Self {
+            id: handover.id.to_string(),
+            scope: HandoverScopeDto::from(&handover.scope),
+            created: handover.created.as_str().to_owned(),
         }
     }
 }

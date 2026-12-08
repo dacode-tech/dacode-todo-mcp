@@ -31,8 +31,9 @@
 //! to resolve unilaterally.
 //!
 //! Order comes from the graph's accessors, which are already total orders
-//! (`epics()`/`tasks()`/`decisions()`/`docs()`/`waves()` are `BTreeMap` values,
-//! `blocks_edges()` and `relates_pairs()` are documented orders), so the
+//! (`epics()`/`tasks()`/`decisions()`/`docs()`/`waves()`/`handovers()` are
+//! `BTreeMap` values, `blocks_edges()` and `relates_pairs()` are documented
+//! orders), so the
 //! document is deterministic by construction (§8) and
 //! `tests/golden/dump.v3.golden` pins it. Field order *is* byte order
 //! (the codec's contract); serialization goes through
@@ -43,7 +44,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use serde::{Deserialize, Serialize};
-use todo_domain::{Counters, Decision, Doc, Epic, Graph, Repo, Task, TaskId, Wave};
+use todo_domain::{Counters, Decision, Doc, Epic, Graph, Handover, Repo, Task, TaskId, Wave};
 use todo_store::{BlocksEdgeDto, DataRoot, Store, StoreError, to_bytes};
 
 use super::{EXIT_OK, store_refused};
@@ -74,6 +75,8 @@ pub struct Dump {
     pub docs: Vec<Doc>,
     /// Every wave, ascending by id (D32).
     pub waves: Vec<Wave>,
+    /// Every handover, ascending by id (D33).
+    pub handovers: Vec<Handover>,
     /// Every `blocks` edge in [`Graph::blocks_edges`]' total order, in the
     /// log's own edge spelling.
     pub blocks: Vec<BlocksEdgeDto>,
@@ -101,6 +104,8 @@ pub struct CountersDto {
     pub doc: u64,
     /// The highest wave number issued (D32).
     pub wave: u64,
+    /// The highest handover number issued (D33).
+    pub handover: u64,
 }
 
 impl From<Counters> for CountersDto {
@@ -111,6 +116,7 @@ impl From<Counters> for CountersDto {
             decision: counters.decision(),
             doc: counters.doc(),
             wave: counters.wave(),
+            handover: counters.handover(),
         }
     }
 }
@@ -128,6 +134,7 @@ impl Dump {
             decisions: graph.decisions().cloned().collect(),
             docs: graph.docs().cloned().collect(),
             waves: graph.waves().cloned().collect(),
+            handovers: graph.handovers().cloned().collect(),
             blocks: graph.blocks_edges().into_iter().map(Into::into).collect(),
             relates: graph.relates_pairs(),
         }

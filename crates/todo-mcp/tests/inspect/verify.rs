@@ -51,6 +51,7 @@ fn short_report(log_bytes: usize) -> String {
          decisions: 0\n\
          docs: 0\n\
          waves: 0\n\
+         handovers: 0\n\
          blocks: 1\n\
          relates: 0\n\
          log_bytes: {log_bytes}\n\
@@ -302,6 +303,20 @@ fn a_wave_bearing_store_reports_its_wave_count() {
     assert_eq!(run.code, 0, "stderr: {}", run.stderr);
     assert_eq!(run.stderr, "");
     assert!(run.stdout.contains("waves: 1\n"), "{:?}", run.stdout);
+    assert!(run.stdout.ends_with("status: ok\n"));
+}
+
+#[test]
+fn a_handover_bearing_store_reports_its_handover_count() {
+    // The same audit gap, one kind later (D33): the golden world holds
+    // H1, and verify must name it beside the other node counts.
+    let dir = TempDir::new().unwrap();
+    let root = data_root(&dir);
+    drop(build_golden_store(&root));
+    let run = verify(&dir);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert!(run.stdout.contains("handovers: 1\n"), "{:?}", run.stdout);
     assert!(run.stdout.ends_with("status: ok\n"));
 }
 

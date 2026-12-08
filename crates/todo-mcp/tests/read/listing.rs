@@ -12,7 +12,8 @@ use std::str::FromStr;
 
 use serde_json::{Value, json};
 use todo_domain::{
-    BlockEnd, Blocker, EpicId, Graph, RepoSlug, Status, TaskFilter, TaskId, TaskKind, TaskRow,
+    BlockEnd, Blocker, EpicId, Graph, HandoverScope, RepoSlug, Status, TaskFilter, TaskId,
+    TaskKind, TaskRow,
 };
 use todo_store::{DataRoot, Store};
 
@@ -336,6 +337,8 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     let expected: Vec<String> = gates.iter().map(ToString::to_string).collect();
     assert_eq!(wire_ids, expected);
     assert_eq!(dump["docs"], json!([]));
+    // The epic scope carries no handover (D33): §6.2 names the wave's.
+    assert_eq!(dump["handover"], json!(null));
 
     // graph_show, wave scope: the wave node, its members grouped under
     // their epics, and the decisions gating them — no docs; the wave is
@@ -344,6 +347,16 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     let dump = &wire["repos"].as_array().expect("the repos array")[0];
     assert_eq!(dump["waves"].as_array().expect("the waves").len(), 1);
     assert_eq!(dump["waves"][0]["id"], json!("fixture:W1"));
+    // The wave scope's handover is its latest recording — H2 (D33).
+    assert_eq!(
+        dump["handover"],
+        handover_wire(
+            graph,
+            &HandoverScope::Wave {
+                id: "fixture:W1".parse().unwrap()
+            }
+        )
+    );
     // The gating decisions parity: D1 gates E1 (a member epic) and U3
     // (a non-member task), so the node is present — the member rows'
     // blocked_by ids never dangle.
@@ -388,10 +401,20 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
         }
     }
 
-    // graph_show, epic + wave: the wave's members in that one epic.
+    // graph_show, epic + wave: the wave's members in that one epic, and
+    // the same wave-scope handover.
     let wire = structured(&driven.responses[10]);
     let dump = &wire["repos"].as_array().expect("the repos array")[0];
     assert_eq!(dump["waves"][0]["id"], json!("fixture:W1"));
+    assert_eq!(
+        dump["handover"],
+        handover_wire(
+            graph,
+            &HandoverScope::Wave {
+                id: "fixture:W1".parse().unwrap()
+            }
+        )
+    );
     let decision_ids: Vec<&str> = dump["decisions"]
         .as_array()
         .expect("the gate set")
@@ -409,6 +432,60 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
         .map(|task| task["id"].as_str().expect("a task id"))
         .collect();
     assert_eq!(wire_ids, ["fixture:U1"]);
+}
+
+// =================================================================
+// The wave scope's handover (D33)
+// =================================================================
+
+/// `graph_show`'s `handover` field is the latest recording for the wave
+/// scope and null for the repo and epic scopes — §6.2 names the wave's
+/// handover alone, so every other dump keeps the field absent (`null`,
+/// the key present) rather than growing a repo-wide handover array.
+#[test]
+fn graph_show_carries_the_handover_only_for_the_wave_scope() {
+    let root = fixture();
+    let driven = drive(
+        root.path(),
+        &[
+            call(2, "graph_show", r#"{"repo":"fixture"}"#),
+            call(3, "graph_show", r#"{"epic":"fixture:E1"}"#),
+            call(4, "graph_show", r#"{"wave":"fixture:W1"}"#),
+            call(5, "graph_show", r#"{"wave":"fixture:W2"}"#),
+        ],
+    );
+    assert!(
+        driven.status.success(),
+        "a completed handshake ends 0; stderr: {}",
+        driven.stderr
+    );
+    let repo = structured(&driven.responses[0]);
+    assert_eq!(repo["repos"][0]["handover"], json!(null), "repo scope");
+    let epic = structured(&driven.responses[1]);
+    assert_eq!(epic["repos"][0]["handover"], json!(null), "epic scope");
+    let wave = structured(&driven.responses[2]);
+    let handover = &wave["repos"][0]["handover"];
+    assert_eq!(handover["id"], json!("fixture:H2"));
+    assert_eq!(
+        handover["scope"],
+        json!({"kind": "wave", "id": "fixture:W1"})
+    );
+    assert_eq!(
+        handover["workspace"],
+        json!("main, at f1xst1; the sensor lane")
+    );
+    // A live wave with no recording is still the wave scope, so the
+    // field is present and null — never a scope-wide array.
+    let unrecorded = structured(&driven.responses[3]);
+    assert_eq!(unrecorded["repos"][0]["handover"], json!(null));
+
+    // The same state twice: the answer is byte-identical (§8) — the
+    // envelope's request id is the only difference between the lines.
+    let again = drive(
+        root.path(),
+        &[call(2, "graph_show", r#"{"wave":"fixture:W1"}"#)],
+    );
+    assert_eq!(structured(&again.responses[0]), wave);
 }
 
 // =================================================================
@@ -960,6 +1037,31 @@ fn assert_dump(dump: &Value, graph: &Graph) {
     for (node, id) in waves.iter().zip(&expected_waves) {
         assert_eq!(node["id"], json!(id));
     }
+    // The repo scope is not the wave scope: §6.2 names the wave's
+    // handover alone (D33).
+    assert_eq!(dump["handover"], json!(null));
+}
+
+/// The wire shape of one handover, the domain's node in declaration
+/// order — shared by the wave-scope assertions.
+fn handover_wire(graph: &Graph, scope: &HandoverScope) -> Value {
+    let handover = graph
+        .latest_handover(scope)
+        .expect("the fixture records the scope");
+    json!({
+        "id": handover.id.to_string(),
+        "repo": handover.repo.to_string(),
+        "scope": match &handover.scope {
+            HandoverScope::Epic { id } => json!({"kind": "epic", "id": id.to_string()}),
+            HandoverScope::Wave { id } => json!({"kind": "wave", "id": id.to_string()}),
+        },
+        "workspace": handover.workspace,
+        "landed": handover.landed,
+        "next_step": handover.next_step,
+        "blocked_on": handover.blocked_on,
+        "unverified": handover.unverified,
+        "created": handover.created.as_str(),
+    })
 }
 
 /// Asserts one wire epic group against the domain: the epic id, the

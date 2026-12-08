@@ -323,6 +323,9 @@ fn tools_list_advertises_output_schemas_with_single_line_descriptions() {
             "epic_list",
             "epic_update",
             "graph_show",
+            "handover_add",
+            "handover_list",
+            "handover_show",
             "import_md",
             "next_items",
             "next_task",
@@ -342,7 +345,7 @@ fn tools_list_advertises_output_schemas_with_single_line_descriptions() {
             "wave_list",
             "wave_update"
         ],
-        "all thirty landed tools, sorted by name"
+        "all thirty-three landed tools, sorted by name"
     );
     for tool in tools {
         assert!(

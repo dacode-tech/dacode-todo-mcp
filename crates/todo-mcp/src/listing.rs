@@ -46,9 +46,11 @@
 //! it — every edge visible from both endpoints, no edge table. The
 //! epic scope's decision set is the domain's own gate-set surface
 //! (`Graph::gating_decisions_of_epic`), never re-derived here. The
-//! flattened node fields serialize first, in the node's declaration
-//! order, then the outer struct's own fields — D14's pin holding by
-//! construction under `preserve_order`.
+//! wave scope's `handover` is the latest recording for that wave
+//! (D33) and null elsewhere — §6.2 names the wave's handover alone.
+//! The flattened node fields serialize first, in the node's
+//! declaration order, then the outer struct's own fields — D14's pin
+//! holding by construction under `preserve_order`.
 //!
 //! # The failure arm
 //!
@@ -76,14 +78,14 @@ use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use todo_domain::{
-    BlockEnd, Blocker, Decision, DomainError, Epic, EpicId, Graph, RepoSlug, Status, Task,
-    TaskFilter, TaskId, TaskKind, TaskRow, ValueError, WaveId,
+    BlockEnd, Blocker, Decision, DomainError, Epic, EpicId, Graph, HandoverScope, RepoSlug, Status,
+    Task, TaskFilter, TaskId, TaskKind, TaskRow, ValueError, WaveId,
 };
 use todo_store::Registry;
 
 use crate::dto::{
-    DecisionDto, DecisionStatusDto, DocDto, EpicDto, PriorityDto, RepoDto, StatusDto, TaskDto,
-    TaskKindDto, WaveDto,
+    DecisionDto, DecisionStatusDto, DocDto, EpicDto, HandoverDto, PriorityDto, RepoDto, StatusDto,
+    TaskDto, TaskKindDto, WaveDto,
 };
 use crate::{ServerState, TodoServer, ToolError, error_carrier, repo_of, structured};
 
@@ -276,7 +278,7 @@ pub(crate) struct GraphShowDto {
     pub repos: Vec<RepoDumpDto>,
 }
 
-/// One repo's half of the dump (§6.2): the repo node, its epic groups, its decisions, its docs and its waves.
+/// One repo's half of the dump (§6.2): the repo node, its epic groups, its decisions, its docs, its waves and the wave scope's handover.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub(crate) struct RepoDumpDto {
     /// The repo node itself — the handover context: where the checkout lives.
@@ -289,6 +291,8 @@ pub(crate) struct RepoDumpDto {
     pub docs: Vec<DocDto>,
     /// The waves in scope, ascending by id: every wave for the repo scope, the waves with a member in the epic scope, and the one wave for the wave scope (D32).
     pub waves: Vec<WaveDto>,
+    /// The latest handover recorded for the wave scope (D33), or null for the repo and epic scopes — §6.2 names the wave's handover alone.
+    pub handover: Option<HandoverDto>,
 }
 
 /// One epic group of the dump (§6.2): the epic node, its own gating decisions, and its tasks in the epic's induced canonical order.
@@ -521,6 +525,7 @@ fn repo_scope_dump(graph: &Graph) -> Result<RepoDumpDto, ToolError> {
         decisions,
         docs,
         waves,
+        handover: None,
     })
 }
 
@@ -565,6 +570,7 @@ fn epic_scope_dump(graph: &Graph, epic: &EpicId) -> Result<RepoDumpDto, ToolErro
         decisions,
         docs: Vec::new(),
         waves,
+        handover: None,
     })
 }
 
@@ -603,8 +609,9 @@ fn epic_group_filtered(
 
 /// The wave-scoped dump (§6.2, D32): the wave node, its member tasks
 /// grouped under their epics in each epic's induced canonical order,
-/// and the decisions gating those members (the explicit epic's gates
-/// included); docs stay out — a doc has no wave or epic field.
+/// the decisions gating those members (the explicit epic's gates
+/// included) and the wave's latest handover (D33); docs stay out — a
+/// doc has no wave or epic field.
 fn wave_scope_dump(
     graph: &Graph,
     wave: &WaveId,
@@ -650,6 +657,11 @@ fn wave_scope_dump(
         decisions,
         docs: Vec::new(),
         waves: vec![WaveDto::from(node)],
+        handover: graph
+            .latest_handover(&HandoverScope::Wave {
+                id: node.id.clone(),
+            })
+            .map(HandoverDto::from),
     })
 }
 

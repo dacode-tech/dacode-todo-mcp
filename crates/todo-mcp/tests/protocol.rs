@@ -56,8 +56,11 @@ mod protocol {
         work across epics: `wave_add`, `wave_list` and `wave_update` manage \
         them; `next_task`, `next_items`, `task_list`, `status_summary` and \
         `graph_show` take a `wave` scope beside `epic`, and a task carries \
-        at most one `wave`. One epic's subtree \
-        is `graph_show` with the `epic` parameter — there is no \
+        at most one `wave`. Handovers record session state: `handover_add` \
+        records one against exactly one scope — an `epic` or a `wave`, never \
+        both; `handover_show` answers the latest recording for a scope, and \
+        `handover_list` lists a repo's recordings by scope. One epic's \
+        subtree is `graph_show` with the `epic` parameter — there is no \
         `epic_show` tool; the per-node shows are `repo_show`, `task_show` \
         and `decision_show`. Closing a task requires \
         `verify` and `evidence`; `blocked` and \
@@ -285,6 +288,9 @@ mod protocol {
                 "epic_list",
                 "epic_update",
                 "graph_show",
+                "handover_add",
+                "handover_list",
+                "handover_show",
                 "import_md",
                 "next_items",
                 "next_task",

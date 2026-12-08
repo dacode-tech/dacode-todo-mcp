@@ -9,13 +9,13 @@
 //! answers with the new state (§6's frame — a client never needs a
 //! read-after-write round trip).
 //!
-//! Four files since U78's file-size split, the render tree's family
+//! Five files since U78's file-size split, the render tree's family
 //! shape: this one is the cluster's home — the shared conversion
 //! helpers, the epic and task families (the task pair carrying §15's
 //! closure routing); `decisions` the decision pair, `docs` the doc
-//! trio, `waves` the wave trio, each with its own router merged into
-//! the server's one map (state.rs's `merged_router` — the split is
-//! wire-invisible).
+//! trio, `waves` the wave trio, `handovers` the handover trio, each
+//! with its own router merged into the server's one map (state.rs's
+//! `merged_router` — the split is wire-invisible).
 //!
 //! This module is over the 600-line target by recorded exception
 //! (board §5/U111): the split is the task pair into `nodes/tasks.rs`,
@@ -32,8 +32,8 @@
 //! surface for a test concern. The consequence splits the cluster by
 //! a real property — clock-freeness of the response: epics carry no
 //! timestamps (§3), so `epic_add`/`epic_update` answers are fully
-//! deterministic and golden-pinnable, while the seven stamped writers
-//! — the task pair here, the other five in their family files —
+//! deterministic and golden-pinnable, while the eight stamped writers
+//! — the task pair here, the other six in their family files —
 //! embed the instant and assert in-test around the extracted stamp
 //! (stated where the next writer task reads it: the write suite's
 //! module doc).
@@ -123,6 +123,7 @@
 
 mod decisions;
 mod docs;
+mod handovers;
 mod waves;
 
 use std::str::FromStr;
