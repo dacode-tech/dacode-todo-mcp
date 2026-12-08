@@ -151,6 +151,18 @@ until-satisfied and reopening is an explicit update. `wontfix` remains
 the one terminal that unblocks successors without evidence of
 completed work (§5.1).
 
+The six spellings are canonical on disk and on the wire; the canonical
+spellings are exact on input. Tool *inputs* additionally accept
+`in_progress` (with hyphen, space, case or no-separator variants) as
+`in_work`; the server canonicalizes before the store sees it, so no
+alias enters the log (D31). Nothing else is forgiven — `pending`,
+`OPEN` and padded canonical spellings are still argument faults. `blocked` is the explicit held
+state — the base instructions reserve it for external holds, because a
+dependency is a `blocks` edge on an `open`/`in_work` task. A stored
+`blocked` task is reopened to `open` with its note cleared by the write
+that finishes its last predecessor (§5.2, D31); `deferred` is never
+reopened this way.
+
 Timestamps are RFC 3339 UTC on a canonical subset —
 `YYYY-MM-DDTHH:MM:SS.sssssssssZ`: always `Z` (no offsets, not even
 `+00:00`), the fraction always present at a fixed nine-digit
@@ -313,6 +325,22 @@ a decision predecessor at `signed`/`superseded`). `blocked` and
 `deferred` items are never actionable whatever their edges say. The
 selection is a pure function of graph state: same store bytes in, same
 answer out, on every run and every platform.
+
+**Auto-unblock (D31).** A stored `blocked` task is reopened to `open`,
+its note cleared, by the write that finishes its last predecessor —
+the task or decision update reaching `closed`/`wontfix` or
+`signed`/`superseded` — but only when the finished endpoint is one the
+task directly holds: its own incoming `blocks` edge or its epic's
+decision gate. An unrelated terminal write leaves a deliberate hold
+alone, even if the task's edges happened to finish earlier. The reopen
+is an event of its own, appended per released task in ascending
+task-id order after the primary write (and after the reward grant on
+the close path), so the state change is in the log rather than a
+selection special case: `blocked` remains never actionable, `deferred`
+keeps its explicit-reopen rule, and a blocked task with no
+predecessors or another unfinished predecessor stays blocked. The
+query predicates are unchanged; `blocked` tasks visible after a write
+are genuinely still held.
 
 Batch selection (D11, amended same day at the user's direction):
 `next_items(repo?, epic?, task?, limit?)` returns up to `limit`
@@ -1107,7 +1135,10 @@ and no maintainer-machine paths in the tree, the dacode fixture
 synthetic (amending D12), the history restarted as one root commit
 with v0.1.0 its first release (amended 2026-11-09 to v0.1.2: the
 recreated repository refused the v0.1.0 tag name) — signed by the user
-before any §12 item was drafted (the in-thread precedent).
+before any §12 item was drafted (the in-thread precedent). D31 followed
+on 2026-12-08, out of the user's six-item report: status input aliases
+and dependency-driven unblocking, drafted and signed in one exchange
+(the in-thread precedent), amending §3 and §5.2; D31 never sat in §12.
 
 1. **D28 — Windows support.** The shim/daemon transport is unix
    sockets (D25) and does not compile for Windows; the options are a

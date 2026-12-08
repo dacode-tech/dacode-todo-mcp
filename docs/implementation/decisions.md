@@ -51,6 +51,7 @@ and the meta block below; keep the shapes it parses.
 | **D28** | Windows support: the shim/daemon transport off unix sockets (amends D25) | (c) WSL2 for now; (a) named pipes when a native Windows user exists | medium | the Windows release target | open |
 | ~~**D29**~~ | Linux packages: .deb/.rpm beside the tarballs (amends D27) | (a) nfpm, pinned and checksum-verified; /usr/bin/todo-mcp, no dependencies; maintainer scripts restart daemons; no apt/yum repository | high | E17 | resolved (a) 2026-11-06 — user decision, in-thread ("and rpm … fpm or similar tools") |
 | ~~**D30**~~ | Public-tree hygiene: no vendor or internal-project detail; synthetic dacode fixture; fresh history at v0.1.0 (amends D12) | the tree carries no vendor names, internal-project detail or maintainer-machine paths; the dacode fixture synthetic; one fresh root commit in a recreated repository; first release v0.1.0 | high | E18 | resolved 2026-11-08 — user decision; v0.1.1 withdrawn; amended 2026-11-09 — the v0.1.0 tag name is reserved by GitHub, first release v0.1.2 |
+| ~~**D31**~~ | Status input aliases and dependency-driven unblocking (amends D9) | (a) narrow `in_progress` aliases at the tool boundary, canonical on the wire; (a)+(c) reopen a `blocked` task when its last blocker finishes, and keep `blocked` for external holds in the instructions | high | E19 | resolved 2026-12-08 — user decision, in-thread ("Part 1: ok, take (a) with alias. Part 2: take (a) plus (c)'s rule in instructions") |
 
 ---
 
@@ -1847,3 +1848,58 @@ way, so the first release of the new history is `v0.1.2`; the
 workspace version, the protocol golden's `serverInfo`, the release
 notes (`docs/release-notes/v0.1.2.md`) and the install references move
 with it. The rest of the resolution stands.
+
+### D31 — Status input aliases and dependency-driven unblocking (amends D9)
+
+**Resolved 2026-12-08 — signed by the user, in-thread.** Out of the
+user's six-item report (items 2 and 4).
+
+**Gates** — E19 · **Resolved** 2026-12-08 · **Confidence: high**
+
+**Why.** Two tracker-ergonomics defects. (1) Agents spell the status
+`in_progress` instead of the signed `in_work`; instructions alone do
+not hold, and the harness's known enum-param mangling can bypass them.
+(2) An agent that marks a task `blocked` for a dependency leaves it
+stuck after the blocker closes, because §5.2 makes `blocked` never
+actionable whatever its edges say; the dependency model should be the
+`blocks` edge, which already unblocks automatically.
+
+**Options.**
+
+- **Part 1 (a) — narrow input aliases.** `in_progress`,
+  `in-progress`, `inprogress` and their case/space variants parse as
+  `in_work` at the tool boundary; the store and every response stay
+  canonical. (b) instructions and error text only; (c) rename the
+  canonical value; (d) also accept the older `pending`/`active`/`done`
+  vocabulary.
+- **Part 2 (a) — auto-open on the last blocker.** A stored `blocked`
+  task reopens to `open` (note cleared) when its last `blocks`
+  predecessor finishes. (b) derived actionability without a status
+  change; (c) `blocked` for external holds only, dependencies as
+  edges; (d) a `blocked_reason` field with dependency-only auto-open.
+
+**Recommendation: Part 1 (a), plus a base-instruction line naming the
+six canonical statuses; Part 2 (a) plus (c)'s rule in the
+instructions.**
+
+**Resolution.** The user's 2026-12-08 in-thread sign: Part 1 (a) with
+the alias; Part 2 (a) plus (c)'s rule. The alias lives in the server's
+`StatusDto` input deserializer, never in `todo-domain::Status` — the
+event log and the wire responses keep one canonical spelling. The
+reopen is a write-side transition, not a selection change: the task or
+decision update that reaches a finished state appends one
+`task_update` (`status: open`, `note: null`) per released task, in
+ascending task-id order, after its primary event. A released task is
+one the finished endpoint directly holds — its own `blocks` edge or
+its epic's decision gate — and whose every predecessor is then
+finished, so an unrelated terminal write cannot reopen a deliberate
+external hold. `deferred` keeps its explicit-reopen rule; a blocked
+task with no predecessors stays blocked. The instructions reserve
+`blocked` for external holds and name a dependency as a `blocks` edge
+on an `open`/`in_work` task.
+
+**On sign-off:** land the alias in `crates/todo-mcp/src/dto.rs` with
+protocol tests; land `Graph::unblockable_dependents` and the store's
+reopen sweep with domain/store tests; move the base instructions and
+their frozen protocol golden; amend spec §3 and §5.2 (this entry,
+§12); close U103/U104 with evidence.
