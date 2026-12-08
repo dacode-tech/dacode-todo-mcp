@@ -97,7 +97,9 @@ already mean:
   status, `references` (D10 — e.g. JIRA/tracker links; an epic may be
   an external issue). The selection unit the user asked for: every
   list query may name one.
-- **Task** — id, repo, epic (its `parent`), kind, title, body, status,
+- **Task** — id, repo, epic (its `parent`), an optional `wave` (D32 —
+  at most one, a grouping field and not an edge; the wave must exist in
+  the same repo), kind, title, body, status,
   `verify` (the method that will prove it done — required at creation),
   `evidence` (required to reach `closed`), `note` (required to reach
   `blocked` and `deferred`), `references` (D10), an optional
