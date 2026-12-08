@@ -46,6 +46,27 @@
 //! handle cached — so a second process (a render, an inspector — the
 //! f110 shape) never contends with a live session server.
 //!
+//! # The write wrapper and the eviction contract
+//!
+//! The store applies a mutation to memory before it appends, so a failed
+//! append leaves the cached handle's graph one event ahead of disk
+//! (the store's session-fatal contract). Every single-handle mutation
+//! path runs through `ServerState::write`, the one wrapper: on any store
+//! error except `Domain` — a rejection is atomic by contract — it evicts
+//! the slug from `core.handles` before converting the error, so the next
+//! call reopens and replays the committed prefix instead of answering
+//! or extending an unpersisted graph. Reads answer the held graph until
+//! that next mutation evicts it; the wire codes are unchanged (`io`
+//! stays `io`, `corrupt_store` stays `corrupt_store`).
+//!
+//! Two write paths are deliberately not wrapped. The importer's
+//! `apply_plan` walk mixes board refusals with store faults in one
+//! error type, so it calls `evict_if_session_fatal` on the store-fault
+//! arm — the same predicate, applied by hand. `repo_register` creates
+//! the store and inserts the returned handle in one step: a failure
+//! there returns before any handle is cached, so there is nothing to
+//! evict.
+//!
 //! Poisoning is recovered, not fatal: the panic-family lints are
 //! denied workspace-wide, so the guarded region cannot panic and
 //! poison is unreachable; `PoisonError::into_inner` recovers the guard
@@ -187,7 +208,9 @@ pub(crate) struct SessionState {
 /// while its default resolution reads this connection's own session.
 /// The core guard lives as long as the view — the `resolve` borrow
 /// contract — and neither guard is ever held across an await (the
-/// module doc's rule).
+/// module doc's rule). A mutation goes through [`ServerState::write`],
+/// which evicts the resolved handle when the failed write may have left
+/// its graph ahead of disk.
 pub(crate) struct ServerState<'s> {
     /// The shared core's guard: root and handles.
     pub(crate) core: MutexGuard<'s, CoreState>,
@@ -399,6 +422,47 @@ impl ServerState<'_> {
             }));
         }
         Ok(GraphSource::Read(Box::new(graph)))
+    }
+
+    /// The one write wrapper: resolve the armed handle, run `body`, and —
+    /// when the store answers an error that may have left its graph one
+    /// event ahead of disk — evict the slug before converting to
+    /// [`ToolError`]. A `Domain` rejection is atomic by contract and
+    /// leaves the healthy handle cached; every other error (an append
+    /// `io`, the engine's mutation-time `corrupt_store` guard, a
+    /// serialization fault) is session-fatal, so the next call reopens
+    /// and replays the committed prefix.
+    ///
+    /// The handle borrow ends with the block, so the eviction's `&mut
+    /// self` does not overlap it.
+    pub(crate) fn write<T>(
+        &mut self,
+        slug: &RepoSlug,
+        body: impl FnOnce(&mut (dyn Store + Send)) -> Result<T, StoreError>,
+    ) -> Result<T, ToolError> {
+        let outcome = {
+            let handle = self.resolve(slug)?;
+            body(handle.as_mut())
+        };
+        match outcome {
+            Ok(value) => Ok(value),
+            Err(error) => {
+                self.evict_if_session_fatal(slug, &error);
+                Err(error.into())
+            }
+        }
+    }
+
+    /// Evicts `slug`'s cached handle when `error` is session-fatal: every
+    /// store error except `Domain` can leave the graph ahead of disk (the
+    /// store's contract), and a stale handle would keep answering the
+    /// unpersisted state. Exposed for the importer, whose `apply_plan`
+    /// reports refusals that are not store errors and so cannot use
+    /// [`Self::write`].
+    pub(crate) fn evict_if_session_fatal(&mut self, slug: &RepoSlug, error: &StoreError) {
+        if !matches!(error, StoreError::Domain(_)) {
+            self.core.handles.remove(slug);
+        }
     }
 }
 

@@ -16,6 +16,9 @@
 //! trio, each with its own router merged into the server's one map
 //! (state.rs's `merged_router` — the split is wire-invisible).
 //!
+//! This module is over the 600-line target: the split is the task pair
+//! into `nodes/tasks.rs`, the decisions/docs family shape.
+//!
 //! # The clock
 //!
 //! The server is the store's caller, so it stamps: **one
@@ -348,8 +351,7 @@ fn answer_epic_add(
         status: Status::from(params.status),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let epic = handle.add_epic(draft, time::now())?;
+    let epic = state.write(&slug, |store| store.add_epic(draft, time::now()))?;
     Ok(EpicDto::from(&epic))
 }
 
@@ -371,8 +373,7 @@ fn answer_epic_update(
         status: params.status.map(Status::from),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let epic = handle.update_epic(epic, time::now(), patch)?;
+    let epic = state.write(&slug, |store| store.update_epic(epic, time::now(), patch))?;
     Ok(EpicDto::from(&epic))
 }
 
@@ -404,8 +405,7 @@ fn answer_task_add(
         until,
         estimate: params.estimate.map(Size::from),
     };
-    let handle = state.resolve(&slug)?;
-    let task = handle.add_task(draft, time::now())?;
+    let task = state.write(&slug, |store| store.add_task(draft, time::now()))?;
     Ok(TaskDto::from(&task))
 }
 
@@ -449,7 +449,11 @@ fn answer_task_update(
     };
     let actual_size = params.actual_size.map(Size::from);
     let root = state.core.root.clone();
-    let handle = state.resolve(&slug)?;
+    // The arming resolve is the write path's first step: the reads below
+    // then answer from the held graph, and each config/totals read stays
+    // outside the write wrapper so a fault there evicts nothing it did
+    // not touch.
+    state.resolve(&slug)?;
     // §15's fence: the rewards surface engages only on a closing
     // patch — the one patch that can move a task into `closed` — so
     // every other update's bytes cannot move at all, on any root. A
@@ -461,7 +465,7 @@ fn answer_task_update(
         None
     };
     let Some(config) = config.filter(|config| config.enabled) else {
-        let task = handle.update_task(task, time::now(), patch)?;
+        let task = state.write(&slug, |store| store.update_task(task, time::now(), patch))?;
         return Ok(TaskUpdateDto::from_task(&task, None, None));
     };
     let at = time::now();
@@ -469,7 +473,11 @@ fn answer_task_update(
     // alone — the store's own before-check, mirrored here for the
     // trigger detection: a patch re-closing an already-closed task
     // grants nothing and asks nothing a second time.
-    let before = handle.graph().task(&task).map(|task| task.status);
+    let before = state
+        .resolve_read(&slug)?
+        .graph()
+        .task(&task)
+        .map(|task| task.status);
     let will_close = matches!(before, Some(status) if status != Status::Closed);
     // The threshold trigger's pre-grant total: read before the
     // closure appends the grant, only when a crossing is possible.
@@ -478,14 +486,17 @@ fn answer_task_update(
     } else {
         None
     };
-    let closure = handle.close_task(task, at, patch, actual_size)?;
+    let closure = state.write(&slug, |store| {
+        store.close_task(task, at, patch, actual_size)
+    })?;
     let mut reflection = None;
     if will_close && closure.task.status == Status::Closed {
         // The milestone trigger: the closure completed a milestone
         // epic — the render's provenance heuristic, moved to the
         // rewards module (U62).
         let epic_id = closure.task.epic.clone();
-        let graph = handle.graph();
+        let source = state.resolve_read(&slug)?;
+        let graph = source.graph();
         if graph.epic(&epic_id).and_then(milestone_of).is_some() && epic_complete(graph, &epic_id) {
             reflection = Some(milestone_question(&epic_id));
         }
@@ -594,5 +605,291 @@ impl TodoServer {
             Ok(output) => structured("task_update", output),
             Err(error) => Ok(error_carrier(&error.code, &error.message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use tempfile::TempDir;
+    use todo_domain::{
+        BlocksEdge, Decision, DecisionDraft, DecisionId, Doc, DocDraft, DocId, Epic, Graph, Repo,
+        RepoSlug, Task, Timestamp,
+    };
+    use todo_store::{
+        Compaction, DataRoot, DecisionPatch, DocPatch, ReflectionTrigger, RewardsTotals, Store,
+        StoreError, TaskClosure,
+    };
+
+    use crate::CoreState;
+
+    const AT: &str = "2026-12-01T00:00:00Z";
+
+    fn at() -> Timestamp {
+        Timestamp::parse(AT).unwrap()
+    }
+
+    fn repo() -> Repo {
+        Repo {
+            slug: "fixture".parse().unwrap(),
+            name: "Fixture".to_owned(),
+            path: "/fixture".to_owned(),
+            registered_at: at(),
+        }
+    }
+
+    fn epic_draft() -> EpicDraft {
+        EpicDraft {
+            title: "the real epic".to_owned(),
+            description: String::new(),
+            status: Status::Open,
+            references: References::new(),
+        }
+    }
+
+    fn phantom_draft(epic: &EpicId) -> TaskDraft {
+        TaskDraft {
+            epic: epic.clone(),
+            kind: TaskKind::Task,
+            title: "the phantom task".to_owned(),
+            body: String::new(),
+            status: Status::Open,
+            verify: Some("never".to_owned()),
+            evidence: None,
+            note: None,
+            references: References::new(),
+            priority: None,
+            until: None,
+            estimate: None,
+        }
+    }
+
+    /// A store double whose graph already holds a task that never reached
+    /// disk: `add_task` applies nothing and answers the failed append, the
+    /// state a poisoned handle is in after an io fault.
+    struct PoisonedStore {
+        graph: Graph,
+    }
+
+    impl Store for PoisonedStore {
+        fn create(_root: &DataRoot, _repo: Repo) -> Result<Self, StoreError> {
+            unreachable!("the double is constructed directly")
+        }
+
+        fn open(_root: &DataRoot, _slug: &RepoSlug) -> Result<Self, StoreError> {
+            unreachable!("the double is constructed directly")
+        }
+
+        fn graph(&self) -> &Graph {
+            &self.graph
+        }
+
+        fn format_version(&self) -> u32 {
+            unreachable!("the double is never asked its version")
+        }
+
+        fn snapshot(&mut self) -> Result<u64, StoreError> {
+            unreachable!("the double is never snapshotted")
+        }
+
+        fn compact(&mut self) -> Result<Compaction, StoreError> {
+            unreachable!("the double is never compacted")
+        }
+
+        fn add_epic(&mut self, _draft: EpicDraft, _at: Timestamp) -> Result<Epic, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn add_task(&mut self, _draft: TaskDraft, _at: Timestamp) -> Result<Task, StoreError> {
+            // The graph already holds the applied mutation (the phantom
+            // task); the append is what fails, the poisoned state the
+            // caller must evict.
+            Err(StoreError::Io {
+                detail: "append to the event log: Other".to_owned(),
+            })
+        }
+
+        fn add_decision(
+            &mut self,
+            _draft: DecisionDraft,
+            _at: Timestamp,
+        ) -> Result<Decision, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn add_doc(&mut self, _draft: DocDraft, _at: Timestamp) -> Result<Doc, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn update_epic(
+            &mut self,
+            _id: EpicId,
+            _at: Timestamp,
+            _patch: EpicPatch,
+        ) -> Result<Epic, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn update_task(
+            &mut self,
+            _id: TaskId,
+            _at: Timestamp,
+            _patch: TaskPatch,
+        ) -> Result<Task, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn close_task(
+            &mut self,
+            _id: TaskId,
+            _at: Timestamp,
+            _patch: TaskPatch,
+            _actual_size: Option<Size>,
+        ) -> Result<TaskClosure, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn log_reflection(
+            &mut self,
+            _answer: String,
+            _trigger: ReflectionTrigger,
+            _totals: RewardsTotals,
+            _at: Timestamp,
+        ) -> Result<(), StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn update_decision(
+            &mut self,
+            _id: DecisionId,
+            _at: Timestamp,
+            _patch: DecisionPatch,
+        ) -> Result<Decision, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn update_doc(
+            &mut self,
+            _id: DocId,
+            _at: Timestamp,
+            _patch: DocPatch,
+        ) -> Result<Doc, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn set_doc_path(
+            &mut self,
+            _id: DocId,
+            _path: String,
+            _at: Timestamp,
+        ) -> Result<Doc, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn set_repo_path(&mut self, _path: String, _at: Timestamp) -> Result<Repo, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn set_repo_name(&mut self, _name: String, _at: Timestamp) -> Result<Repo, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn delete_epic(&mut self, _id: EpicId, _at: Timestamp) -> Result<Vec<TaskId>, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn link_blocks(&mut self, _edge: BlocksEdge, _at: Timestamp) -> Result<(), StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn unlink_blocks(&mut self, _edge: BlocksEdge, _at: Timestamp) -> Result<(), StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn link_relates(
+            &mut self,
+            _a: TaskId,
+            _b: TaskId,
+            _at: Timestamp,
+        ) -> Result<(), StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn unlink_relates(
+            &mut self,
+            _a: TaskId,
+            _b: TaskId,
+            _at: Timestamp,
+        ) -> Result<(), StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+    }
+
+    /// The one justified unit-level test: a session-fatal append fault
+    /// cannot be induced over the real wire. The fake's graph holds a
+    /// phantom task the disk does not, `answer_task_add` fails with `io`,
+    /// the handle is evicted, and the follow-up read reopens the real
+    /// store and answers without the phantom.
+    #[test]
+    fn a_session_fatal_write_evicts_the_handle_and_the_next_read_reopens() {
+        let dir = TempDir::new().unwrap();
+        let root = DataRoot::new(dir.path());
+        let repo = repo();
+        let slug = repo.slug.clone();
+        let mut real = root.register(repo.clone()).unwrap();
+        let epic = real.add_epic(epic_draft(), at()).unwrap();
+        drop(real);
+
+        let mut fake_graph = Graph::new(repo);
+        let fake_epic = fake_graph.add_epic(epic_draft()).unwrap();
+        assert_eq!(fake_epic.id, epic.id);
+        let phantom = fake_graph
+            .add_task(phantom_draft(&fake_epic.id), at())
+            .unwrap();
+
+        let handles: BTreeMap<RepoSlug, Box<dyn Store + Send>> = BTreeMap::from([(
+            slug.clone(),
+            Box::new(PoisonedStore { graph: fake_graph }) as Box<dyn Store + Send>,
+        )]);
+        let core = Arc::new(Mutex::new(CoreState { root, handles }));
+        let server = TodoServer::with_core(core.clone(), None, None);
+        assert!(core.lock().unwrap().handles.contains_key(&slug));
+
+        let params = TaskAddParams {
+            repo: Some(slug.to_string()),
+            epic: epic.id.to_string(),
+            kind: TaskKindDto::Task,
+            title: "one more".to_owned(),
+            body: String::new(),
+            status: StatusDto::Open,
+            verify: Some("never".to_owned()),
+            evidence: None,
+            note: None,
+            references: None,
+            priority: None,
+            until: None,
+            estimate: None,
+        };
+        let result = {
+            let mut state = server.lock_state();
+            answer_task_add(&mut state, &params)
+        };
+        let error = result.expect_err("the poisoned append must fail the call");
+        assert_eq!(error.code, "io");
+
+        assert!(
+            !core.lock().unwrap().handles.contains_key(&slug),
+            "a non-domain write fault evicts the poisoned handle"
+        );
+
+        let state = server.lock_state();
+        let source = state.resolve_read(&slug).unwrap();
+        let graph = source.graph();
+        assert_eq!(graph.tasks().count(), 0, "the phantom never reached disk");
+        assert!(graph.task(&phantom.id).is_none());
     }
 }

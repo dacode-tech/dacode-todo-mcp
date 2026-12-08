@@ -94,8 +94,7 @@ fn answer_decision_add(
         confidence: Confidence::from(params.confidence),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let decision = handle.add_decision(draft, time::now())?;
+    let decision = state.write(&slug, |store| store.add_decision(draft, time::now()))?;
     Ok(DecisionDto::from(&decision))
 }
 
@@ -120,8 +119,9 @@ fn answer_decision_update(
         confidence: params.confidence.map(Confidence::from),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let decision = handle.update_decision(decision, time::now(), patch)?;
+    let decision = state.write(&slug, |store| {
+        store.update_decision(decision, time::now(), patch)
+    })?;
     Ok(DecisionDto::from(&decision))
 }
 

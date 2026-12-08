@@ -230,7 +230,9 @@ fn answer_reward_reflect(
         ReflectionTriggerDto::Threshold => ReflectionTrigger::Threshold,
     };
     let root = state.core.root.clone();
-    let handle = state.resolve(&slug)?;
+    // The arm-then-read order: a config or totals fault leaves the
+    // healthy handle cached and disk untouched.
+    state.resolve(&slug)?;
     // The enabled gate is the caller's (§15): the question is asked
     // only on a rewards-enabled root, so an answer anywhere else is
     // refused — the store would log it verbatim, but nothing asked.
@@ -242,7 +244,9 @@ fn answer_reward_reflect(
     }
     let totals = root.rewards_totals()?;
     let repo_total = totals.by_repo.get(&slug).copied().unwrap_or(0);
-    handle.log_reflection(params.answer.clone(), trigger, totals.clone(), time::now())?;
+    state.write(&slug, |store| {
+        store.log_reflection(params.answer.clone(), trigger, totals.clone(), time::now())
+    })?;
     Ok(ReflectionDto {
         answer: params.answer.clone(),
         trigger: params.trigger.clone(),

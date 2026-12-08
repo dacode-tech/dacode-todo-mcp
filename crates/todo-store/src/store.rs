@@ -29,14 +29,17 @@
 //! - **Writes return the new state** of what they wrote (§6), so a caller
 //!   never needs a read-after-write round trip: the allocated node, the
 //!   epic-delete cascade, `()` for an edge.
-//! - **A rejection is atomic; an io failure is session-fatal.** The domain
-//!   validates first and a rejection leaves both the graph and the log
-//!   untouched ([`StoreError::Domain`]). If the append itself fails after
-//!   a successful apply, memory is one event ahead of disk — exactly §4.3's
-//!   crash window, with the crash replaced by an io error. There is no
-//!   clone-and-rollback and no failed flag: the caller must reopen the
-//!   store, and replay from disk drops the unpersisted mutation. Treat an
-//!   [`StoreError::Io`] from a mutation as the end of the session.
+//! - **A rejection is atomic; any other mutation failure is
+//!   session-fatal.** The domain validates first and a rejection leaves
+//!   both the graph and the log untouched ([`StoreError::Domain`]). If the
+//!   append fails after a successful apply — an io fault, or the engine's
+//!   mutation-time guard finding the log edited or replaced out of band
+//!   ([`StoreError::CorruptStore`]) — memory is one event ahead of disk:
+//!   exactly §4.3's crash window, with the crash replaced by the fault.
+//!   There is no clone-and-rollback and no failed flag: the caller must
+//!   reopen the store, and replay from disk drops the unpersisted
+//!   mutation. Treat any non-domain error from a mutation as the end of
+//!   the session.
 //!
 //! Timestamps are caller-passed on every mutation (§8: nothing below the
 //! binary layer reads a wall clock). Where the domain takes none — epics

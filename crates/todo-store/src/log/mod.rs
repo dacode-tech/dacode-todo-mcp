@@ -30,6 +30,20 @@
 //! session-fatal by design — the caller reopens, and replay from disk
 //! drops the unpersisted mutation (see [`crate::Store`]).
 //!
+//! The same window opens before the bytes: an append first checks that
+//! the log path still names the inode the handle holds and that its
+//! length is the committed length, so a rename-replace, an in-place
+//! truncation or an external append is refused as
+//! [`StoreError::CorruptStore`] with nothing written. That refusal is
+//! session-fatal too — the graph already holds the mutation — and the
+//! caller reopens exactly as after a failed append. A same-length
+//! in-place edit is the accepted residual: detecting it needs a digest
+//! chain, a future format decision.
+//!
+//! This module is over the 600-line target: the pre-append guard lives
+//! beside the append discipline it protects; the split is the guard and
+//! `same_file` into `log/guard.rs`.
+//!
 //! The engine's surface is split (U75): this module holds the mechanics
 //! alone — the constructors, the append discipline, the snapshot-aware
 //! replay, the header migration — and the [`crate::Store`] trait's
@@ -38,7 +52,7 @@
 
 mod store_impl;
 
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -74,6 +88,9 @@ const CONTEXT_READ_LOG: &str = "read the event log for compaction";
 /// log opened for writing has its header rewritten before any append.
 const CONTEXT_MIGRATE_OPEN: &str = "rewrite the event log's header";
 const CONTEXT_MIGRATE_FLUSH: &str = "flush the event log's header to disk";
+/// The io-fault context of the pre-append identity/length check: the
+/// guard itself could not inspect the log it is about to extend.
+const CONTEXT_CHECK_LOG: &str = "check the event log before appending";
 
 /// The corruption details, pinned by `tests/log/corrupt.rs`:
 /// deterministic, and never carrying a host path — a §4.3 report is all a
@@ -85,6 +102,10 @@ const DETAIL_TORN_LINE: &str =
 const DETAIL_BAD_HEADER: &str = "the log's first line is not a format-version header";
 const DETAIL_BAD_EVENT: &str = "the line is not a parseable event";
 const DETAIL_BAD_SEED: &str = "the log's first event must be repo_register, found ";
+/// The mutation-time divergence detail: the path no longer names the
+/// inode the append handle holds (a rename-replace under the writer).
+const DETAIL_LOG_REPLACED: &str = "the event log was replaced out of band: the path no \
+     longer names the inode the append handle holds; nothing was appended (reopen the store)";
 
 /// One repository's store: its event log, the graph replayed from it, and
 /// §8's advisory lock on the log.
@@ -111,6 +132,13 @@ pub struct JsonlStore {
     _lock: FileLock,
     /// The graph every read answers from, kept current by every append.
     graph: Graph,
+    /// The length of the committed log the graph reflects: set at creation
+    /// (header plus seed), at open (the bytes replayed), after every
+    /// successful append, and from the reopened log after compaction.
+    /// §4.3's pre-append guard compares the path's length against it, so
+    /// an in-place edit is detected before the next append; reads answer
+    /// the held graph until then.
+    committed_len: u64,
     /// The root's config document, when this store lives in the D4
     /// layout — the rewards source, read fresh at each closure (§15) so
     /// a config change takes effect without a reopen. `None` for a
@@ -174,6 +202,7 @@ impl JsonlStore {
             file,
             _lock: lock,
             graph,
+            committed_len: bytes.len() as u64,
             config_path: None,
         })
     }
@@ -270,6 +299,9 @@ impl JsonlStore {
             file,
             _lock: lock,
             graph,
+            // The header migration above is length-preserving, so the
+            // bytes read are still the committed bytes.
+            committed_len: bytes.len() as u64,
             config_path: None,
         })
     }
@@ -286,7 +318,13 @@ impl JsonlStore {
     /// `O_APPEND`, then `sync_all`. The caller has already applied the
     /// event to the graph, so a failure here is the documented
     /// session-fatal state (see the module docs).
+    ///
+    /// The pre-append guard runs before any byte is written: the one
+    /// place an out-of-band edit or replacement is noticed while a handle
+    /// is held, because reads answer the held graph and never restat the
+    /// log. Nothing is written when it refuses.
     fn append(&mut self, event: &Event) -> Result<(), StoreError> {
+        self.check_log_before_append()?;
         let mut line = to_bytes(event)?;
         line.push(LINE_FEED);
         self.file
@@ -294,15 +332,60 @@ impl JsonlStore {
             .map_err(|error| io_error("append to the event log", &error))?;
         self.file
             .sync_all()
-            .map_err(|error| io_error("flush the event log to disk", &error))
+            .map_err(|error| io_error("flush the event log to disk", &error))?;
+        self.committed_len += line.len() as u64;
+        Ok(())
+    }
+
+    /// §4.3's mutation-time divergence guard: the log at `path` must be
+    /// the inode the append handle holds — on Unix by `dev`/`ino` — and
+    /// its length must be the committed length, on every platform.
+    ///
+    /// A rename-replace leaves the handle on the orphaned inode; an
+    /// in-place truncate or an external append moves the length. Either
+    /// is [`StoreError::CorruptStore`] with no offset and nothing
+    /// written, naming the external change without a path. The caller
+    /// already applied the mutation, so this is session-fatal like a
+    /// failed append (see the module docs). On a platform without
+    /// `dev`/`ino` only the length check runs: an equal-length
+    /// replacement is undetected there, a Windows port extends the
+    /// identity half (D28 gates only that target).
+    fn check_log_before_append(&self) -> Result<(), StoreError> {
+        let path_metadata =
+            fs::metadata(&self.path).map_err(|error| io_error(CONTEXT_CHECK_LOG, &error))?;
+        let handle_metadata = self
+            .file
+            .metadata()
+            .map_err(|error| io_error(CONTEXT_CHECK_LOG, &error))?;
+        if !same_file(&path_metadata, &handle_metadata) {
+            return Err(StoreError::CorruptStore {
+                offset: None,
+                detail: DETAIL_LOG_REPLACED.to_owned(),
+            });
+        }
+        if path_metadata.len() != self.committed_len {
+            return Err(StoreError::CorruptStore {
+                offset: None,
+                detail: format!(
+                    "the event log changed out of band: its length is {} bytes, the writer \
+                     committed {}; nothing was appended (reopen the store)",
+                    path_metadata.len(),
+                    self.committed_len
+                ),
+            });
+        }
+        Ok(())
     }
 
     /// The log's byte length, measured through the append handle's own
     /// descriptor (`fstat`): the size the kernel reports for the very
-    /// inode every append lands on, so it cannot drift from the bytes on
-    /// disk the way a length tracked in the struct could — the handle is
-    /// the second source of truth this avoids, and §8's single writer
-    /// means nothing else appends between the measurement and the use.
+    /// inode every append lands on. This is `snapshot`'s measure — the
+    /// covering `log_offset` must be the inode's own length, read from
+    /// the descriptor rather than a bookkeeping value — while the
+    /// pre-append guard compares the path against `committed_len`, the
+    /// distinct fact of what this writer has committed (§4.3). §8's
+    /// single writer means nothing else appends between the measurement
+    /// and the use.
     fn log_len(&self) -> Result<u64, StoreError> {
         self.file
             .metadata()
@@ -331,9 +414,35 @@ impl JsonlStore {
             .append(true)
             .open(&self.path)
             .map_err(|error| io_error(CONTEXT_REOPEN_LOG, &error))?;
+        // The new log is the committed log: compaction wrote it whole and
+        // re-based its snapshot onto this length. A metadata failure here
+        // leaves the old (orphaned) handle in place — the documented
+        // session-fatal state.
+        self.committed_len = file
+            .metadata()
+            .map_err(|error| io_error(CONTEXT_REOPEN_LOG, &error))?
+            .len();
         self.file = file;
         Ok(())
     }
+}
+
+/// Whether two metadata handles name the same file. The Unix answer is
+/// the kernel's own identity (`dev` plus `ino`); without it only the
+/// length check runs, so an equal-length replacement is undetected on
+/// that platform (see [`JsonlStore::check_log_before_append`]).
+#[cfg(unix)]
+fn same_file(left: &fs::Metadata, right: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+/// The identity check on a platform without `dev`/`ino`: the length
+/// check alone. A Windows port extends this (D28 gates only that
+/// target).
+#[cfg(not(unix))]
+fn same_file(_left: &fs::Metadata, _right: &fs::Metadata) -> bool {
+    true
 }
 
 /// Rewrites a predecessor log's header line in place (§4, §15): the v1

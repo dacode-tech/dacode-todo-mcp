@@ -192,15 +192,14 @@ fn answer_task_link(
     let slug = repo_of(state, params.repo.as_deref())?;
     let from = block_end(&params.from)?;
     let to = block_end(&params.to)?;
-    let handle = state.resolve(&slug)?;
     match params.edge {
         EdgeKindDto::Blocks => {
             let edge = blocks_edge(&from, &to)?;
-            handle.link_blocks(edge, time::now())?;
+            state.write(&slug, |store| store.link_blocks(edge, time::now()))?;
         }
         EdgeKindDto::Relates => {
             let (a, b) = relates_tasks(&from, &to)?;
-            handle.link_relates(a, b, time::now())?;
+            state.write(&slug, |store| store.link_relates(a, b, time::now()))?;
         }
     }
     Ok(EdgeDto {
@@ -218,15 +217,14 @@ fn answer_task_unlink(
     let slug = repo_of(state, params.repo.as_deref())?;
     let from = block_end(&params.from)?;
     let to = block_end(&params.to)?;
-    let handle = state.resolve(&slug)?;
     match params.edge {
         EdgeKindDto::Blocks => {
             let edge = blocks_edge(&from, &to)?;
-            handle.unlink_blocks(edge, time::now())?;
+            state.write(&slug, |store| store.unlink_blocks(edge, time::now()))?;
         }
         EdgeKindDto::Relates => {
             let (a, b) = relates_tasks(&from, &to)?;
-            handle.unlink_relates(a, b, time::now())?;
+            state.write(&slug, |store| store.unlink_relates(a, b, time::now()))?;
         }
     }
     Ok(EdgeDto {

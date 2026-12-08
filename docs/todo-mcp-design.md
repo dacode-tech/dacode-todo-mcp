@@ -283,6 +283,21 @@ that corruption is a named error, never a silent truncation:
   never stored, so reward events must survive compaction — exempt from
   dropping, or the totals' source moves to an accumulator the snapshot
   carries — or the totals silently zero.
+- **The writer's per-append guard.** Before writing a line, an open
+  store stats the log path and its held append handle: on Unix it
+  compares inode identity (`dev`/`ino`), and on every platform it
+  compares the path's length with the length this writer has committed.
+  A rename-replace, an in-place truncation or an out-of-band append is
+  refused as `corrupt_store` (no offset, nothing written) naming the
+  external change and no path. That refusal is session-fatal like a
+  failed append — the in-memory graph already holds the mutation — so
+  the caller reopens and replays the committed prefix, exactly as after
+  an append io fault. Reads answer the held graph until the next
+  mutation detects the divergence. The accepted residual: a same-length
+  in-place edit is undetected without a digest chain, and a build
+  without `dev`/`ino` runs only the length check, so an equal-length
+  replacement is undetected there as well; a digest chain is the
+  format-level closure of both, a format decision of its own.
 
 ## 5. Graph Semantics and Ordering
 

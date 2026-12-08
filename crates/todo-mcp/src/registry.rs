@@ -121,8 +121,9 @@ fn answer_repo_set_path(
     params: &RepoSetPathParams,
 ) -> Result<RepoDto, ToolError> {
     let slug = repo_of(state, params.repo.as_deref())?;
-    let handle = state.resolve(&slug)?;
-    let repo = handle.set_repo_path(params.path.clone(), time::now())?;
+    let repo = state.write(&slug, |store| {
+        store.set_repo_path(params.path.clone(), time::now())
+    })?;
     Ok(RepoDto::from(&repo))
 }
 

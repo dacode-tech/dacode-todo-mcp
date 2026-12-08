@@ -88,8 +88,7 @@ fn answer_doc_register(
         version: params.version.clone(),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let doc = handle.add_doc(draft, time::now())?;
+    let doc = state.write(&slug, |store| store.add_doc(draft, time::now()))?;
     Ok(DocDto::from(&doc))
 }
 
@@ -100,8 +99,9 @@ fn answer_doc_set_path(
 ) -> Result<DocDto, ToolError> {
     let slug = repo_of(state, params.repo.as_deref())?;
     let doc = parse_value::<DocId>(&params.doc)?;
-    let handle = state.resolve(&slug)?;
-    let doc = handle.set_doc_path(doc, params.path.clone(), time::now())?;
+    let doc = state.write(&slug, |store| {
+        store.set_doc_path(doc, params.path.clone(), time::now())
+    })?;
     Ok(DocDto::from(&doc))
 }
 
@@ -122,8 +122,7 @@ fn answer_doc_update(
         version: params.version.clone(),
         references,
     };
-    let handle = state.resolve(&slug)?;
-    let doc = handle.update_doc(doc, time::now(), patch)?;
+    let doc = state.write(&slug, |store| store.update_doc(doc, time::now(), patch))?;
     Ok(DocDto::from(&doc))
 }
 

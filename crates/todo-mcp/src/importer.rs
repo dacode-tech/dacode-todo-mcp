@@ -225,16 +225,26 @@ fn answer_import_md(
     params: &ImportMdParams,
 ) -> Result<ImportedDto, ToolError> {
     let slug = repo_of(state, params.repo.as_deref())?;
-    let handle = state.resolve(&slug)?;
-    let checkout = handle.graph().repo().path.clone();
-    let dialect = Dialect::from_param(params.dialect.as_deref())?;
-    let plan = plan_for(&checkout, &slug, dialect)?;
-    match apply_plan(&plan, handle.as_mut()) {
+    // The apply cannot use `ServerState::write`: `apply_plan` reports a
+    // board refusal (not a store error), so the store-fault arm evicts
+    // the handle itself through the same predicate.
+    let outcome = {
+        let handle = state.resolve(&slug)?;
+        let checkout = handle.graph().repo().path.clone();
+        let dialect = Dialect::from_param(params.dialect.as_deref())?;
+        let plan = plan_for(&checkout, &slug, dialect)?;
+        apply_plan(&plan, handle.as_mut())
+    };
+    match outcome {
         Ok(()) => {}
         Err(ApplyError::Refused(error)) => return Err(ToolError::from(error)),
-        Err(ApplyError::Store(error)) => return Err(ToolError::from(error)),
+        Err(ApplyError::Store(error)) => {
+            state.evict_if_session_fatal(&slug, &error);
+            return Err(ToolError::from(error));
+        }
     }
-    Ok(imported_counts(handle.graph(), &slug))
+    let source = state.resolve_read(&slug)?;
+    Ok(imported_counts(source.graph(), &slug))
 }
 
 /// The import's read+parse+map core over one checkout — the shared
