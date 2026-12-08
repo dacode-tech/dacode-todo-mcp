@@ -70,12 +70,11 @@ pub(crate) struct VersionProbe {
 }
 
 /// Whether `version` is one this build reads: the current
-/// [`FORMAT_VERSION`] or [`PREDECESSOR_VERSION`] (§15's strict superset
-/// — a v1 store replays identically under the v2 reader). The log
-/// header, the registry and the snapshot all ask through this one
-/// place, so the three documents cannot drift on which versions open.
-/// The config document does not ask: it is born at v2 and has no
-/// predecessor spelling.
+/// [`FORMAT_VERSION`] or [`PREDECESSOR_VERSION`] (§4's strict superset
+/// — a v2 store replays identically under the v3 reader). The log
+/// header, the registry, the snapshot and the config document all ask
+/// through this one place, so the four documents cannot drift on which
+/// versions open.
 pub(crate) fn is_readable(version: u32) -> bool {
     version == FORMAT_VERSION || version == PREDECESSOR_VERSION
 }

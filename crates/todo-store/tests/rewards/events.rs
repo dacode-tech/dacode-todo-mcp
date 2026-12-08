@@ -63,6 +63,7 @@ pub(super) fn events_root(dir: &TempDir) -> DataRoot {
     let second = camera
         .add_task(
             TaskDraft {
+                wave: None,
                 estimate: Some(Size::L),
                 ..task_draft(&first.task.epic, "two")
             },
@@ -74,6 +75,7 @@ pub(super) fn events_root(dir: &TempDir) -> DataRoot {
             second.id,
             at("2026-09-25T11:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("ran it".to_owned())),
                 ..TaskPatch::default()
@@ -203,24 +205,19 @@ fn a_damaged_log_fails_the_whole_read() {
     );
 }
 
-/// An empty root reads empty, and a v1 log — a pre-E13 store, no
-/// reward events — reads empty under the same query: the strict
-/// superset's read side, over the events.
+/// An empty root reads empty, and a log with no reward events — an
+/// inert root's store, one seed and no closures — reads empty under the
+/// same query: the totals derive from the events, so no events is zero.
 #[test]
-fn an_empty_root_and_a_v1_log_read_empty() {
+fn an_empty_root_and_a_rewardless_log_read_empty() {
     let dir = TempDir::new().unwrap();
     let root = data_root(&dir);
     let events = root.rewards_events().unwrap();
     assert!(events.grants.is_empty() && events.reflections.is_empty());
 
-    let v1 = fs::read(crate::common::golden_path("event_log.v1")).unwrap();
     let dir = TempDir::new().unwrap();
     let root = data_root(&dir);
-    let slug = camera_slug();
     drop(root.register(repo_at("camera")).unwrap());
-    // Replace the freshly created v2 log with the v1 timeline's bytes —
-    // the same camera repo, the pre-bump format.
-    fs::write(root.log_path(&slug), &v1).unwrap();
     let events = root.rewards_events().unwrap();
     assert!(events.grants.is_empty() && events.reflections.is_empty());
 }

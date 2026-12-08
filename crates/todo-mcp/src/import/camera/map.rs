@@ -340,6 +340,7 @@ fn push_task_ops(
         };
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic: if sorted_item.debt {
                     index.debt.clone()
                 } else {
@@ -450,6 +451,7 @@ fn finding_op(
 ) -> Result<PlanOp, CameraError> {
     Ok(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic,
             kind: TaskKind::Finding,
             title: format!("{source} {verb} {target}"),

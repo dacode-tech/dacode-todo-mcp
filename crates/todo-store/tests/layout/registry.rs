@@ -274,16 +274,25 @@ fn registry_faults_are_named_errors() {
     // A foreign version is the migration question it is (§4), reported
     // before the document is read strictly — a newer build's extra fields
     // cannot masquerade as damage.
-    let error = faulty_registry(br#"{"format_version":3,"repos":[]}"#);
+    let error = faulty_registry(br#"{"format_version":4,"repos":[]}"#);
     assert_eq!(
         error,
         StoreError::VersionMismatch {
-            found: 3,
+            found: 4,
             expected: FORMAT_VERSION
         }
     );
     assert_eq!(error.code(), "version_mismatch");
-    let error = faulty_registry(br#"{"format_version":3,"repos":[],"future":"field"}"#);
+    // v1 is out of the two-version window: older is the same question.
+    let error = faulty_registry(br#"{"format_version":1,"repos":[]}"#);
+    assert_eq!(
+        error,
+        StoreError::VersionMismatch {
+            found: 1,
+            expected: FORMAT_VERSION
+        }
+    );
+    let error = faulty_registry(br#"{"format_version":4,"repos":[],"future":"field"}"#);
     assert_eq!(error.code(), "version_mismatch");
 
     // `deny_unknown_fields` at a readable version, on the document and on
@@ -314,31 +323,31 @@ fn registry_faults_are_named_errors() {
 }
 
 #[test]
-fn a_v1_registry_loads_under_the_v2_reader() {
-    // The frozen v1 golden — the pre-bump format's real registry bytes,
-    // kept in the tree as the migration fixture. §15's strict superset:
+fn a_v2_registry_loads_under_the_v3_reader() {
+    // The frozen v2 golden — the pre-D32 format's real registry bytes,
+    // kept in the tree as the migration fixture. §4's strict superset:
     // an existing root's registry keeps loading, and the next save
     // rewrites it as the current version.
-    let v1 = fs::read(crate::common::golden_path("registry.v1")).unwrap();
+    let v2 = fs::read(crate::common::golden_path("registry.v2")).unwrap();
     let dir = TempDir::new().unwrap();
     let root = data_root(&dir);
-    fs::write(root.registry_path(), &v1).unwrap();
+    fs::write(root.registry_path(), &v2).unwrap();
 
     let loaded = Registry::load(&root).unwrap();
     assert_eq!(
         loaded.slugs(),
         vec![&slug("camera"), &slug("harbor-ng"), &slug("ikvm-html")]
     );
-    // The load wrote nothing: the v1 bytes are still the bytes.
-    assert_eq!(fs::read(root.registry_path()).unwrap(), v1);
+    // The load wrote nothing: the v2 bytes are still the bytes.
+    assert_eq!(fs::read(root.registry_path()).unwrap(), v2);
 
     // A following register rewrites the whole document canonically at
-    // the current version — the v1 spelling never survives a write
-    // cycle, and the result is byte-identical to a fresh v2 root that
+    // the current version — the v2 spelling never survives a write
+    // cycle, and the result is byte-identical to a fresh v3 root that
     // registered the same four repos in sorted order.
     register_and_release(&root, repo("aaa", "2026-09-25T07:00:00Z"));
     let rewritten = fs::read(root.registry_path()).unwrap();
-    assert!(rewritten.starts_with(br#"{"format_version":2,"repos":["#));
+    assert!(rewritten.starts_with(br#"{"format_version":3,"repos":["#));
 
     let dir2 = TempDir::new().unwrap();
     let root2 = data_root(&dir2);

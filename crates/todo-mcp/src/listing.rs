@@ -1,5 +1,5 @@
 //! The listing cluster's five read tools (§6, t35): `task_list` —
-//! D16's annotated rows under the four ANDed filters — the three thin
+//! D16's annotated rows under its ANDed filters — the three thin
 //! listings `epic_list`, `decision_list` and `doc_list`, and
 //! `graph_show`, §6.2's handover dump. Thin translations of the
 //! domain's §6 listing surfaces onto the wire, each with one params
@@ -60,7 +60,7 @@
 //! carrier per the registry.rs precedent.
 //!
 //! Over the file-size target by recorded exception (`_rust.md`, board
-//! §5/U24): the cluster's dispatch pins all five tools, their params
+//! §5/U115): the cluster's dispatch pins all five tools, their params
 //! and their answer DTOs — the dump's builders included — in this one
 //! file. The split, if a sixth tool ever joins, is the dump half
 //! (`GraphShowDto` and its builders) into its own module.
@@ -344,6 +344,7 @@ fn answer_task_list(
         .transpose()?;
     let filter = TaskFilter {
         epic,
+        wave: None,
         status: params.status.map(Status::from),
         kind: params.kind.map(TaskKind::from),
         ready: params.ready,

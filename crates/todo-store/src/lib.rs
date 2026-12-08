@@ -91,8 +91,8 @@ pub use codec::{from_bytes, to_bytes};
 pub use error::{LockTarget, StoreError};
 pub use event::{
     BlocksEdgeDto, DecisionPatch, DocPatch, EpicPatch, Event, ReflectionTrigger, ReplayFault,
-    TaskPatch, apply_decision_patch, apply_doc_patch, apply_epic_patch, apply_task_patch,
-    replay_step,
+    TaskPatch, WavePatch, apply_decision_patch, apply_doc_patch, apply_epic_patch,
+    apply_task_patch, apply_wave_patch, replay_step,
 };
 pub use layout::DataRoot;
 pub use lock::RegistryLock;
@@ -118,18 +118,24 @@ pub use store::{Compaction, Store, TaskClosure};
 /// snapshot's `log_offset` couples `snapshot.v<N>` to `event_log.v<N>`'s
 /// exact bytes: an event-schema change moves two goldens.
 ///
-/// Version 2 (§15, D23) is a strict superset of 1: the `estimate` on
-/// task-creation events (absent reads as `None`), the `reward_grant` and
-/// `reward_reflect` event kinds, and the per-root config document. A v1
-/// log, registry or snapshot replays identically under this build —
-/// [`PREDECESSOR_VERSION`] names what it accepts — and a write-capable
-/// open migrates a v1 log's header in place.
-pub const FORMAT_VERSION: u32 = 2;
+/// Version 3 (D32/D33, signed 2026-12-08) is a strict superset of 2:
+/// the `wave_add`/`wave_update` event kinds, the wave node, and the
+/// optional `wave` on a task and its patches — the wave half; the
+/// handover half of the version lands with D33/U106. Version 2 (§15,
+/// D23) was itself a strict superset of 1: the `estimate` on
+/// task-creation events (absent reads as `None`), the `reward_grant`
+/// and `reward_reflect` event kinds, and the per-root config document.
+/// A v2 log, registry, snapshot or config document replays identically
+/// under this build — [`PREDECESSOR_VERSION`] names what it accepts —
+/// and a write-capable open migrates a v2 log's header in place.
+pub const FORMAT_VERSION: u32 = 3;
 
-/// The predecessor format this build reads as a strict superset (§15,
-/// D23): a v1 store — log, registry, snapshot — replays identically
-/// under the v2 reader, and a write-capable open of a v1 log migrates
-/// its header in place. Anything older is damage this build never wrote
-/// and reports as [`StoreError::VersionMismatch`]; anything newer is
-/// the migration question §4's version gate exists to ask.
-pub const PREDECESSOR_VERSION: u32 = 1;
+/// The predecessor format this build reads as a strict superset (D32,
+/// signed 2026-12-08): a v2 store — log, registry, snapshot, config —
+/// replays identically under the v3 reader. A write-capable open
+/// migrates a v2 log's header in place, and a save rewrites a v2
+/// config at the current version. Anything older is damage this build
+/// never wrote and reports as [`StoreError::VersionMismatch`];
+/// anything newer is the migration question §4's version gate exists
+/// to ask.
+pub const PREDECESSOR_VERSION: u32 = 2;

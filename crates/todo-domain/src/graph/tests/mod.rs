@@ -10,14 +10,14 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use crate::node::{Confidence, Decision, Doc, Epic, Repo, Task};
+use crate::node::{Confidence, Decision, Doc, Epic, Repo, Task, Wave};
 use crate::reference::References;
 use crate::status::{DecisionStatus, Priority, Status, TaskKind};
 use crate::testcodec::to_bytes;
 use crate::time::{Date, Timestamp};
 use crate::{
     BlockEnd, BlocksEdge, DecisionDraft, DecisionId, DocDraft, DocId, DomainError, EpicDraft,
-    EpicId, Graph, RepoSlug, TaskDraft, TaskId,
+    EpicId, Graph, RepoSlug, TaskDraft, TaskId, WaveDraft, WaveId,
 };
 
 mod alloc;
@@ -30,6 +30,7 @@ mod seeded;
 mod select;
 mod summary;
 mod tree;
+mod waves;
 
 /// The slug every builder below uses.
 pub(super) const SLUG: &str = "camera";
@@ -76,6 +77,10 @@ pub(super) fn doc_id(number: u64) -> DocId {
     DocId::from_str(&format!("{SLUG}:S{number}")).unwrap()
 }
 
+pub(super) fn wave_id(number: u64) -> WaveId {
+    WaveId::from_str(&format!("{SLUG}:W{number}")).unwrap()
+}
+
 /// Foreign-slug ids, so the generator can attack the id half of
 /// [`Graph::in_scope`] as well as the `repo`-field half (see `Forge` in
 /// `seeded.rs`).
@@ -93,6 +98,10 @@ pub(super) fn other_decision_id(number: u64) -> DecisionId {
 
 pub(super) fn other_doc_id(number: u64) -> DocId {
     DocId::from_str(&format!("{OTHER}:S{number}")).unwrap()
+}
+
+pub(super) fn other_wave_id(number: u64) -> WaveId {
+    WaveId::from_str(&format!("{OTHER}:W{number}")).unwrap()
 }
 
 /// A graph holding only its repo node.
@@ -137,6 +146,7 @@ pub(super) fn epic_draft(title: &str) -> EpicDraft {
 /// An open task draft with a `verify` method, so it validates as-is.
 pub(super) fn task_draft(epic: &EpicId) -> TaskDraft {
     TaskDraft {
+        wave: None,
         epic: epic.clone(),
         kind: TaskKind::Task,
         title: "a task".to_owned(),
@@ -149,6 +159,15 @@ pub(super) fn task_draft(epic: &EpicId) -> TaskDraft {
         priority: None,
         until: None,
         estimate: None,
+    }
+}
+
+pub(super) fn wave_draft(title: &str) -> WaveDraft {
+    WaveDraft {
+        title: title.to_owned(),
+        description: "a parallel lane".to_owned(),
+        status: Status::Open,
+        references: References::new(),
     }
 }
 
@@ -173,6 +192,18 @@ pub(super) fn doc_draft(title: &str) -> DocDraft {
     }
 }
 
+/// A whole wave node for the explicit-id path (D32).
+pub(super) fn wave_node(number: u64) -> Wave {
+    Wave {
+        id: wave_id(number),
+        repo: slug(),
+        title: format!("wave {number}"),
+        description: String::new(),
+        status: Status::Open,
+        references: References::new(),
+    }
+}
+
 /// A whole task node for the explicit-id (replay) path, with the fields
 /// its status requires already filled, so it validates on insert.
 pub(super) fn task_node(number: u64, epic: u64, status: Status) -> Task {
@@ -180,6 +211,7 @@ pub(super) fn task_node(number: u64, epic: u64, status: Status) -> Task {
         id: task_id(number),
         repo: slug(),
         epic: epic_id(epic),
+        wave: None,
         kind: TaskKind::Task,
         title: format!("task {number}"),
         body: String::new(),
@@ -341,6 +373,22 @@ pub(super) fn assert_invariants(graph: &Graph) {
         assert_eq!(doc.id.repo(), slug, "doc id {} out of scope", doc.id);
         assert!(doc.id.number() <= graph.counters().doc());
     }
+    for wave in graph.waves() {
+        assert_eq!(&wave.repo, slug, "wave {} out of scope", wave.id);
+        assert_eq!(wave.id.repo(), slug, "wave id {} out of scope", wave.id);
+        assert!(wave.id.number() <= graph.counters().wave());
+    }
+    // A task's wave membership names a wave of this graph (D32).
+    for task in graph.tasks() {
+        if let Some(wave) = &task.wave {
+            assert!(
+                graph.wave(wave).is_some(),
+                "task {} names missing wave {wave}",
+                task.id
+            );
+            assert_eq!(wave.repo(), slug, "task {} wave out of scope", task.id);
+        }
+    }
 
     // Every stored edge touches existing nodes, is one of the three
     // legal shapes, is not a self-edge, and appears in both directions.
@@ -488,6 +536,7 @@ pub(super) fn fingerprint(graph: &Graph) -> Vec<u8> {
     out.extend(to_bytes(&graph.tasks().cloned().collect::<Vec<_>>()).unwrap());
     out.extend(to_bytes(&graph.decisions().cloned().collect::<Vec<_>>()).unwrap());
     out.extend(to_bytes(&graph.docs().cloned().collect::<Vec<_>>()).unwrap());
+    out.extend(to_bytes(&graph.waves().cloned().collect::<Vec<_>>()).unwrap());
     let edges: Vec<String> = graph
         .blocks_edges()
         .iter()
@@ -507,6 +556,7 @@ pub(super) fn fingerprint(graph: &Graph) -> Vec<u8> {
             counters.task(),
             counters.decision(),
             counters.doc(),
+            counters.wave(),
         ])
         .unwrap(),
     );
@@ -637,6 +687,8 @@ pub(super) fn digest(graph: &Graph) -> u64 {
         hash.number(task.id.number());
         hash.text(task.repo.as_str());
         hash.number(task.epic.number());
+        let wave = task.wave.as_ref().map(ToString::to_string);
+        hash.optional(wave.as_deref());
         hash.text(task.kind.as_str());
         hash.text(&task.title);
         hash.text(&task.body);
@@ -676,6 +728,14 @@ pub(super) fn digest(graph: &Graph) -> u64 {
         hash.text(doc.created.as_str());
         hash.text(doc.updated.as_str());
     }
+    for wave in graph.waves() {
+        hash.number(wave.id.number());
+        hash.text(wave.repo.as_str());
+        hash.text(&wave.title);
+        hash.text(&wave.description);
+        hash.text(wave.status.as_str());
+        hash.references(&wave.references);
+    }
     for edge in graph.blocks_edges() {
         hash_end(&mut hash, &edge.source());
         hash_end(&mut hash, &edge.target());
@@ -689,6 +749,7 @@ pub(super) fn digest(graph: &Graph) -> u64 {
     hash.number(counters.task());
     hash.number(counters.decision());
     hash.number(counters.doc());
+    hash.number(counters.wave());
     hash.0
 }
 

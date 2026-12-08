@@ -104,7 +104,7 @@
 //!   `select_` so the module filter selects exactly that suite.
 
 use crate::error::DomainError;
-use crate::id::{EpicId, TaskId};
+use crate::id::{EpicId, TaskId, WaveId};
 use crate::status::{Priority, Status};
 
 use super::edges::BlockEnd;
@@ -146,30 +146,42 @@ pub struct DeferredSummary {
 impl Graph {
     /// The next actionable task of this repository (§5.2): the first
     /// node in [`Graph::canonical_order`] that
-    /// [`Graph::is_actionable`] accepts, plus the deferred summary of
-    /// the whole repo scope.
+    /// [`Graph::is_actionable`] accepts and that is inside the optional
+    /// `wave` scope (D32), plus the deferred summary of that scope.
     ///
-    /// A total function: "nothing is actionable" is `task: None`, and
-    /// the summary rides the answer unconditionally. Selection reads
+    /// "Nothing is actionable" is `task: None`, and the summary rides
+    /// the answer unconditionally. A wave this graph does not hold is
+    /// `unknown_id` — the only failure this method has. Selection reads
     /// graph state alone (§8) — no clock, no stored order, no cache —
     /// so the same state always yields the same [`NextTask`].
-    pub fn next_task(&self) -> NextTask {
-        self.select_from(&self.canonical_order())
+    pub fn next_task(&self, wave: Option<&WaveId>) -> Result<NextTask, DomainError> {
+        if let Some(wave) = wave {
+            self.require_wave(wave)?;
+        }
+        Ok(self.select_from(&self.canonical_order(), wave))
     }
 
     /// The next actionable task of one epic (§5.2): the first node in
     /// [`Graph::canonical_order_of_epic`] that
-    /// [`Graph::is_actionable`] accepts, plus the deferred summary of
-    /// that epic's scope.
+    /// [`Graph::is_actionable`] accepts and that is inside the optional
+    /// `wave` scope (D32 — both filters AND), plus the deferred summary
+    /// of that scope.
     ///
     /// The induced order, tested against the full graph — the contract
     /// the scoped order documents: a cross-epic predecessor contributes
     /// no in-degree to the list and still holds its successor back
-    /// here. An epic this graph does not hold is `unknown_id`,
-    /// propagated from the order derivation and the only failure this
-    /// method has.
-    pub fn next_task_of_epic(&self, epic: &EpicId) -> Result<NextTask, DomainError> {
-        Ok(self.select_from(&self.canonical_order_of_epic(epic)?))
+    /// here. An epic or wave this graph does not hold is `unknown_id`;
+    /// those are the only failures this method has.
+    pub fn next_task_of_epic(
+        &self,
+        epic: &EpicId,
+        wave: Option<&WaveId>,
+    ) -> Result<NextTask, DomainError> {
+        let order = self.canonical_order_of_epic(epic)?;
+        if let Some(wave) = wave {
+            self.require_wave(wave)?;
+        }
+        Ok(self.select_from(&order, wave))
     }
 
     /// Whether a task may be picked up now (§5.2): status `open` or
@@ -242,23 +254,28 @@ impl Graph {
     }
 
     /// The shared walk of one scope's derived list: the first
-    /// actionable id, and the summary counted over the same list.
-    fn select_from(&self, order: &[TaskId]) -> NextTask {
+    /// actionable id inside the wave scope, and the summary counted over
+    /// the same narrowed list. The wave only narrows the population; it
+    /// never reorders (D32).
+    fn select_from(&self, order: &[TaskId], wave: Option<&WaveId>) -> NextTask {
         let mut task = None;
         let mut priority = None;
         for id in order {
+            let Some(node) = self.task(id) else {
+                continue;
+            };
+            if !Self::in_wave(node, wave) {
+                continue;
+            }
             if self.is_actionable(id) {
                 task = Some(id.clone());
-                // `is_actionable` accepted this id, so the lookup
-                // cannot miss; a miss would leave the echo unset
-                // rather than panicking.
-                priority = self.task(id).and_then(|node| node.priority);
+                priority = node.priority;
                 break;
             }
         }
         let mut deferred = DeferredSummary { total: 0, ready: 0 };
         for candidate in order.iter().filter_map(|id| self.task(id)) {
-            if candidate.status != Status::Deferred {
+            if !Self::in_wave(candidate, wave) || candidate.status != Status::Deferred {
                 continue;
             }
             deferred.total += 1;

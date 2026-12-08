@@ -343,8 +343,8 @@ fn answer_next_task(
         .transpose()?;
     let graph = state.resolve_read(&slug)?;
     let answer = match epic.as_ref() {
-        Some(epic) => graph.graph().next_task_of_epic(epic)?,
-        None => graph.graph().next_task(),
+        Some(epic) => graph.graph().next_task_of_epic(epic, None)?,
+        None => graph.graph().next_task(None)?,
     };
     Ok(NextTaskDto::from(answer))
 }
@@ -374,11 +374,11 @@ fn answer_next_items(
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
     let graph = state.resolve_read(&slug)?;
     let answer = if let Some(epic) = epic.as_ref() {
-        graph.graph().next_items_of_epic(epic, limit)?
+        graph.graph().next_items_of_epic(epic, None, limit)?
     } else if let Some(task) = task.as_ref() {
         graph.graph().next_items_of_task(task, limit)?
     } else {
-        graph.graph().next_items(limit)
+        graph.graph().next_items(None, limit)?
     };
     Ok(NextItemsDto::from(answer))
 }
@@ -396,8 +396,8 @@ fn answer_status_summary(
         .transpose()?;
     let graph = state.resolve_read(&slug)?;
     let answer = match epic.as_ref() {
-        Some(epic) => graph.graph().status_summary_of_epic(epic)?,
-        None => graph.graph().status_summary(),
+        Some(epic) => graph.graph().status_summary_of_epic(epic, None)?,
+        None => graph.graph().status_summary(None)?,
     };
     Ok(StatusSummaryDto::from(answer))
 }

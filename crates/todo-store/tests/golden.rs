@@ -35,7 +35,7 @@ mod golden {
     use todo_domain::{
         BlocksEdge, Confidence, Date, Decision, DecisionStatus, Doc, Epic, EpicDraft, Graph,
         Priority, Reference, ReferenceKind, References, Repo, RepoSlug, Status, Task, TaskDraft,
-        TaskId, TaskKind, Timestamp,
+        TaskId, TaskKind, Timestamp, Wave,
     };
     use todo_store::{FORMAT_VERSION, StoreError, from_bytes, to_bytes};
 
@@ -109,6 +109,7 @@ mod golden {
             id: "camera:U7".parse().unwrap(),
             repo: slug("camera"),
             epic: "camera:E2".parse().unwrap(),
+            wave: None,
             kind: TaskKind::Task,
             title: "Fix the dropped frames".to_owned(),
             body: "Under low light the encoder stalls.".to_owned(),
@@ -182,7 +183,31 @@ mod golden {
         }
     }
 
-    /// The golden's bytes: the five fixture nodes, one compact JSON
+    fn sample_wave() -> Wave {
+        // References inserted out of canonical order (Tracker sorts
+        // before Url by kind), so the golden pins the sort.
+        let mut references = References::new();
+        references
+            .insert(reference(
+                ReferenceKind::Tracker,
+                "LANE-1",
+                Some("the parallel lane"),
+            ))
+            .unwrap();
+        references
+            .insert(reference(ReferenceKind::Url, "https://lane.example", None))
+            .unwrap();
+        Wave {
+            id: "camera:W2".parse().unwrap(),
+            repo: slug("camera"),
+            title: "Parallel lane".to_owned(),
+            description: "Sensor bring-up and muxing side by side.".to_owned(),
+            status: Status::InWork,
+            references,
+        }
+    }
+
+    /// The golden's bytes: every node kind's fixture, one compact JSON
     /// object per line (JSONL — the event log's line discipline,
     /// human-auditable per §4), in `node.rs` declaration order, LF
     /// endings, exactly one trailing newline.
@@ -194,6 +219,7 @@ mod golden {
             to_bytes(&sample_task()).unwrap(),
             to_bytes(&sample_decision()).unwrap(),
             to_bytes(&sample_doc()).unwrap(),
+            to_bytes(&sample_wave()).unwrap(),
         ] {
             out.extend_from_slice(&line);
             out.push(b'\n');
@@ -215,6 +241,7 @@ mod golden {
             .unwrap();
         let at = ts("2026-09-26T12:00:00Z");
         let draft = |title: &str| TaskDraft {
+            wave: None,
             epic: epic.id.clone(),
             kind: TaskKind::Task,
             title: title.to_owned(),
@@ -276,6 +303,26 @@ mod golden {
         );
     }
 
+    /// The frozen v2 node bytes read under the v3 schema: every node
+    /// still parses, and the v2 task's absent `wave` field reads as
+    /// `None` (D32's serde default). The fixture is the predecessor
+    /// golden, kept in the tree as the migration subject.
+    #[test]
+    fn the_v2_node_fixture_reads_under_the_v3_schema() {
+        let bytes = std::fs::read(crate::common::golden_path("serialize_nodes.v2")).unwrap();
+        let lines: Vec<&[u8]> = bytes
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .collect();
+        assert_eq!(lines.len(), 5, "the v2 fixture holds every v2 node kind");
+        let _: Repo = from_bytes(lines[0]).unwrap();
+        let _: Epic = from_bytes(lines[1]).unwrap();
+        let task: Task = from_bytes(lines[2]).unwrap();
+        let _: Decision = from_bytes(lines[3]).unwrap();
+        let _: Doc = from_bytes(lines[4]).unwrap();
+        assert_eq!(task.wave, None, "the absent v2 field reads as None");
+    }
+
     // =================================================================
     // The determinism instruments (the non-golden half).
     // =================================================================
@@ -303,6 +350,10 @@ mod golden {
             to_bytes(&sample_doc()).unwrap(),
             to_bytes(&sample_doc()).unwrap()
         );
+        assert_eq!(
+            to_bytes(&sample_wave()).unwrap(),
+            to_bytes(&sample_wave()).unwrap()
+        );
 
         // A Vec<TaskId> — the shape §5.2 orders and t13's dump prints.
         let ids = parse_ids(["camera:U7", "camera:U3", "camera:U42"]);
@@ -324,6 +375,7 @@ mod golden {
         round_trip_is_byte_stable(&sample_task());
         round_trip_is_byte_stable(&sample_decision());
         round_trip_is_byte_stable(&sample_doc());
+        round_trip_is_byte_stable(&sample_wave());
     }
 
     #[test]
@@ -345,6 +397,7 @@ mod golden {
             id: "camera:U9".parse().unwrap(),
             repo: slug("camera"),
             epic: "camera:E2".parse().unwrap(),
+            wave: None,
             kind: TaskKind::Debt,
             title: "Record the shortcut".to_owned(),
             body: String::new(),

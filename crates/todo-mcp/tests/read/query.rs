@@ -900,7 +900,7 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     let graph = store.graph();
 
     // next_task: the repo scope and the gated epic's.
-    let answer = graph.next_task();
+    let answer = graph.next_task(None).unwrap();
     let wire = structured(&driven.responses[0]);
     assert_eq!(wire["task"], json!(answer.task.map(|id| id.to_string())));
     assert_eq!(wire["priority"], json!(answer.priority.map(|p| p.as_str())));
@@ -908,7 +908,7 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
 
     let answer = graph
-        .next_task_of_epic(&"fixture:E1".parse().unwrap())
+        .next_task_of_epic(&"fixture:E1".parse().unwrap(), None)
         .unwrap();
     let wire = structured(&driven.responses[1]);
     assert_eq!(wire["task"], json!(answer.task.map(|id| id.to_string())));
@@ -917,7 +917,7 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
 
     // next_items: the repo batch and the task-scoped batch.
-    let answer = graph.next_items(10);
+    let answer = graph.next_items(None, 10).unwrap();
     let wire = structured(&driven.responses[2]);
     assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
     assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
@@ -933,17 +933,17 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
 
     // status_summary: the repo scope and both epic scopes.
     for (response, answer) in [
-        (&driven.responses[4], graph.status_summary()),
+        (&driven.responses[4], graph.status_summary(None).unwrap()),
         (
             &driven.responses[5],
             graph
-                .status_summary_of_epic(&"fixture:E1".parse().unwrap())
+                .status_summary_of_epic(&"fixture:E1".parse().unwrap(), None)
                 .unwrap(),
         ),
         (
             &driven.responses[6],
             graph
-                .status_summary_of_epic(&"fixture:E2".parse().unwrap())
+                .status_summary_of_epic(&"fixture:E2".parse().unwrap(), None)
                 .unwrap(),
         ),
     ] {
@@ -1013,7 +1013,12 @@ fn the_limit_default_is_ten_and_explicit_limits_are_honoured() {
         .open(&RepoSlug::from_str("fixture").unwrap())
         .unwrap();
     assert_eq!(
-        store.graph().next_items(u64::MAX).items.len(),
+        store
+            .graph()
+            .next_items(None, u64::MAX)
+            .unwrap()
+            .items
+            .len(),
         11,
         "the fixture holds more actionable tasks than the default limit"
     );

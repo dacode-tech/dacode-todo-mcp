@@ -44,9 +44,9 @@ fn assert_answer(graph: &Graph, scope: Option<u64>, task: Option<u64>, total: u6
         deferred: DeferredSummary { total, ready },
     };
     match scope {
-        None => assert_eq!(graph.next_task(), expected, "repo scope"),
+        None => assert_eq!(graph.next_task(None).unwrap(), expected, "repo scope"),
         Some(epic) => assert_eq!(
-            graph.next_task_of_epic(&epic_id(epic)).unwrap(),
+            graph.next_task_of_epic(&epic_id(epic), None).unwrap(),
             expected,
             "epic scope E{epic}"
         ),
@@ -94,7 +94,7 @@ fn select_actionable_is_the_two_live_statuses() {
             "{status} until-satisfaction with no predecessors"
         );
         assert_eq!(
-            graph.next_task().task,
+            graph.next_task(None).unwrap().task,
             actionable.then(|| task_id(1)),
             "{status} answer"
         );
@@ -129,7 +129,7 @@ fn select_an_unfinished_task_predecessor_holds_it_back() {
             "successor of a {status} predecessor"
         );
         assert_eq!(
-            graph.next_task().task,
+            graph.next_task(None).unwrap().task,
             expected.map(task_id),
             "{status} predecessor answer"
         );
@@ -151,7 +151,7 @@ fn select_an_open_decision_gates_a_task_and_resolving_it_releases() {
 
     assert!(!graph.is_until_satisfied(&task_id(1)));
     assert!(!graph.is_actionable(&task_id(1)));
-    assert_eq!(graph.next_task().task, None);
+    assert_eq!(graph.next_task(None).unwrap().task, None);
 
     for status in [DecisionStatus::Signed, DecisionStatus::Superseded] {
         graph
@@ -161,7 +161,11 @@ fn select_an_open_decision_gates_a_task_and_resolving_it_releases() {
             })
             .unwrap();
         assert!(graph.is_actionable(&task_id(1)), "{status} releases");
-        assert_eq!(graph.next_task().task, Some(task_id(1)), "{status}");
+        assert_eq!(
+            graph.next_task(None).unwrap().task,
+            Some(task_id(1)),
+            "{status}"
+        );
     }
     // Resolving mutates no edge (§3/D10): the gate stays queryable.
     assert_eq!(
@@ -187,7 +191,11 @@ fn select_an_open_decision_gating_an_epic_holds_every_task_under_it() {
     assert!(!graph.is_actionable(&task_id(1)), "gated U1");
     assert!(!graph.is_actionable(&task_id(2)), "gated U2");
     assert!(graph.is_actionable(&task_id(3)), "ungated epic");
-    assert_eq!(graph.next_task().task, Some(task_id(3)), "repo scope");
+    assert_eq!(
+        graph.next_task(None).unwrap().task,
+        Some(task_id(3)),
+        "repo scope"
+    );
     assert_answer(&graph, Some(1), None, 0, 0);
     assert_answer(&graph, Some(2), Some(3), 0, 0);
 
@@ -202,7 +210,7 @@ fn select_an_open_decision_gating_an_epic_holds_every_task_under_it() {
     assert!(graph.is_actionable(&task_id(1)));
     assert!(graph.is_actionable(&task_id(2)));
     // Canonical order is [U1, U2, U3], so the released epic leads.
-    assert_eq!(graph.next_task().task, Some(task_id(1)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(1)));
     assert_answer(&graph, Some(1), Some(1), 0, 0);
 }
 
@@ -233,11 +241,11 @@ fn select_epic_scope_honors_a_cross_epic_predecessor() {
         graph.canonical_order(),
         vec![task_id(3), task_id(1), task_id(2)]
     );
-    assert_eq!(graph.next_task().task, Some(task_id(3)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(3)));
     // Epic scope: the induced order offers U1 first, the full-graph
     // check holds it back, so the answer is U2 — which is *not* the
     // repo-scoped answer restricted to the epic (that would be U1).
-    let scoped = graph.next_task_of_epic(&epic_id(2)).unwrap();
+    let scoped = graph.next_task_of_epic(&epic_id(2), None).unwrap();
     assert_eq!(scoped.task, Some(task_id(2)));
     let first_e2_in_repo_order = graph
         .canonical_order()
@@ -258,9 +266,13 @@ fn select_blocked_and_deferred_are_never_actionable_whatever_their_edges_say() {
         let mut graph = graph_with_epics(1);
         graph.insert_task(task_node(1, 1, status)).unwrap();
         assert!(!graph.is_actionable(&task_id(1)), "{status}, no edges");
-        assert_eq!(graph.next_task().task, None, "{status}, no edges");
         assert_eq!(
-            graph.next_task_of_epic(&epic_id(1)).unwrap().task,
+            graph.next_task(None).unwrap().task,
+            None,
+            "{status}, no edges"
+        );
+        assert_eq!(
+            graph.next_task_of_epic(&epic_id(1), None).unwrap().task,
             None,
             "{status}, no edges, epic scope"
         );
@@ -284,9 +296,13 @@ fn select_blocked_and_deferred_are_never_actionable_whatever_their_edges_say() {
             !graph.is_actionable(&task_id(2)),
             "{status}, edges finished"
         );
-        assert_eq!(graph.next_task().task, None, "{status}, edges finished");
         assert_eq!(
-            graph.next_task_of_epic(&epic_id(1)).unwrap().task,
+            graph.next_task(None).unwrap().task,
+            None,
+            "{status}, edges finished"
+        );
+        assert_eq!(
+            graph.next_task_of_epic(&epic_id(1), None).unwrap().task,
             None,
             "{status}, edges finished, epic scope"
         );
@@ -378,7 +394,7 @@ fn select_nothing_actionable_is_an_answer_not_an_error() {
     // echo (D17: `None` when the answer is `None`).
     let graph = empty_graph();
     assert_eq!(
-        graph.next_task(),
+        graph.next_task(None).unwrap(),
         NextTask {
             task: None,
             priority: None,
@@ -417,7 +433,7 @@ fn select_nothing_actionable_is_an_answer_not_an_error() {
 fn select_an_unknown_epic_is_unknown_id() {
     let mut graph = graph_with_epics(1);
     graph.insert_task(task_node(1, 1, Status::Open)).unwrap();
-    let result = graph.next_task_of_epic(&epic_id(9));
+    let result = graph.next_task_of_epic(&epic_id(9), None);
     assert_eq!(outcome(&result), "unknown_id");
     assert_eq!(
         result,
@@ -427,7 +443,7 @@ fn select_an_unknown_epic_is_unknown_id() {
         "the payload must name the id"
     );
     // The repo-scoped answer on the same graph is unaffected.
-    assert_eq!(graph.next_task().task, Some(task_id(1)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(1)));
 }
 
 // ---------------------------------------------------------------------
@@ -570,13 +586,13 @@ fn select_until_priority_and_relates_never_enter() {
     let past = build("2020-01-01");
     let future = build("2099-12-31");
     assert_eq!(
-        past.next_task(),
-        future.next_task(),
+        past.next_task(None).unwrap(),
+        future.next_task(None).unwrap(),
         "until moved the answer"
     );
     assert_eq!(
-        past.next_task_of_epic(&epic_id(1)).unwrap(),
-        future.next_task_of_epic(&epic_id(1)).unwrap(),
+        past.next_task_of_epic(&epic_id(1), None).unwrap(),
+        future.next_task_of_epic(&epic_id(1), None).unwrap(),
         "until moved the scoped answer"
     );
     assert_answer(&past, None, Some(2), 1, 1);
@@ -598,9 +614,9 @@ fn select_until_priority_and_relates_never_enter() {
         priority: Some(Priority::Low),
         deferred: DeferredSummary { total: 0, ready: 0 },
     };
-    assert_eq!(graph.next_task(), expected, "repo scope");
+    assert_eq!(graph.next_task(None).unwrap(), expected, "repo scope");
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(1)).unwrap(),
+        graph.next_task_of_epic(&epic_id(1), None).unwrap(),
         expected,
         "epic scope"
     );
@@ -619,12 +635,16 @@ fn select_until_priority_and_relates_never_enter() {
         .unwrap();
     related.insert_task(task_node(2, 1, Status::Open)).unwrap();
     assert_answer(&related, None, Some(2), 1, 1);
-    let before = related.next_task();
-    let before_epic = related.next_task_of_epic(&epic_id(1)).unwrap();
+    let before = related.next_task(None).unwrap();
+    let before_epic = related.next_task_of_epic(&epic_id(1), None).unwrap();
     related.link_relates(task_id(1), task_id(2)).unwrap();
-    assert_eq!(related.next_task(), before, "relates moved the answer");
     assert_eq!(
-        related.next_task_of_epic(&epic_id(1)).unwrap(),
+        related.next_task(None).unwrap(),
+        before,
+        "relates moved the answer"
+    );
+    assert_eq!(
+        related.next_task_of_epic(&epic_id(1), None).unwrap(),
         before_epic,
         "relates moved the scoped answer"
     );
@@ -646,9 +666,9 @@ fn select_the_answer_carries_the_chosen_tasks_priority() {
         priority: Some(Priority::High),
         deferred: DeferredSummary { total: 0, ready: 0 },
     };
-    assert_eq!(graph.next_task(), expected, "repo scope");
+    assert_eq!(graph.next_task(None).unwrap(), expected, "repo scope");
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(1)).unwrap(),
+        graph.next_task_of_epic(&epic_id(1), None).unwrap(),
         expected,
         "epic scope"
     );
@@ -657,16 +677,16 @@ fn select_the_answer_carries_the_chosen_tasks_priority() {
     // present and null, never defaulted.
     let mut plain = graph_with_epics(1);
     plain.insert_task(task_node(1, 1, Status::Open)).unwrap();
-    assert_eq!(plain.next_task().priority, None);
+    assert_eq!(plain.next_task(None).unwrap().priority, None);
     assert_eq!(
-        plain.next_task_of_epic(&epic_id(1)).unwrap().priority,
+        plain.next_task_of_epic(&epic_id(1), None).unwrap().priority,
         None,
         "epic scope"
     );
 
     // A None answer echoes `None` (D3).
     let gated = graph_with_epics(1);
-    assert_eq!(gated.next_task().priority, None);
+    assert_eq!(gated.next_task(None).unwrap().priority, None);
 }
 
 #[test]
@@ -711,15 +731,18 @@ fn select_the_order_stays_priority_free_across_the_triage_surfaces() {
 
     // The premise, named: the graph really carries differing
     // priorities, in the positions a priority sort would move.
-    let batch = graph.next_items(u64::MAX);
+    let batch = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(batch.items[0].priority, Some(Priority::Low));
     assert_eq!(batch.items[2].priority, Some(Priority::High));
-    assert_eq!(twin.next_items(u64::MAX).items[0].priority, None);
+    assert_eq!(
+        twin.next_items(None, u64::MAX).unwrap().items[0].priority,
+        None
+    );
 
     // The three surfaces, in the same order as the twin.
     assert_eq!(
-        graph.next_task().task,
-        twin.next_task().task,
+        graph.next_task(None).unwrap().task,
+        twin.next_task(None).unwrap().task,
         "next_task moved"
     );
     let ids = |answer: &NextItems| {
@@ -730,13 +753,17 @@ fn select_the_order_stays_priority_free_across_the_triage_surfaces() {
             .collect::<Vec<_>>()
     };
     assert_eq!(
-        ids(&graph.next_items(u64::MAX)),
-        ids(&twin.next_items(u64::MAX)),
+        ids(&graph.next_items(None, u64::MAX).unwrap()),
+        ids(&twin.next_items(None, u64::MAX).unwrap()),
         "the repo batch moved"
     );
     assert_eq!(
-        ids(&graph.next_items_of_epic(&epic_id(1), u64::MAX).unwrap()),
-        ids(&twin.next_items_of_epic(&epic_id(1), u64::MAX).unwrap()),
+        ids(&graph
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
+            .unwrap()),
+        ids(&twin
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
+            .unwrap()),
         "the epic batch moved"
     );
     assert_eq!(
@@ -767,7 +794,7 @@ fn select_an_id_the_graph_does_not_hold_is_neither_actionable_nor_ready() {
     // And since `ready` is the same edge half, an unknown id is never
     // counted: the summary only sees the scope's derived list.
     assert_eq!(
-        graph.next_task().deferred,
+        graph.next_task(None).unwrap().deferred,
         DeferredSummary { total: 0, ready: 0 }
     );
 }
@@ -839,15 +866,15 @@ fn select_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
     assert_answer(&graph, Some(2), None, 1, 0);
     assert_answer(&graph, Some(3), None, 0, 0);
 
-    let repo = graph.next_task();
+    let repo = graph.next_task(None).unwrap();
     let scoped: Vec<NextTask> = (1..=3)
-        .map(|e| graph.next_task_of_epic(&epic_id(e)).unwrap())
+        .map(|e| graph.next_task_of_epic(&epic_id(e), None).unwrap())
         .collect();
     // Twice-run identity on unchanged state (§8).
-    assert_eq!(graph.next_task(), repo);
+    assert_eq!(graph.next_task(None).unwrap(), repo);
     assert_eq!(
         (1..=3)
-            .map(|e| graph.next_task_of_epic(&epic_id(e)).unwrap())
+            .map(|e| graph.next_task_of_epic(&epic_id(e), None).unwrap())
             .collect::<Vec<_>>(),
         scoped
     );
@@ -868,14 +895,14 @@ fn select_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
             "seed {seed} built a different state"
         );
         assert_eq!(
-            rebuilt.next_task(),
+            rebuilt.next_task(None).unwrap(),
             repo,
             "seed {seed} answered differently"
         );
         for (index, expected) in scoped.iter().enumerate() {
             assert_eq!(
                 rebuilt
-                    .next_task_of_epic(&epic_id(index as u64 + 1))
+                    .next_task_of_epic(&epic_id(index as u64 + 1), None)
                     .unwrap(),
                 *expected,
                 "seed {seed} answered differently for epic E{}",
@@ -905,8 +932,8 @@ fn select_seeded_graphs_agree_with_an_independent_recomputation() {
         // (iv) The same seed replayed gives the same answer.
         let (_again, replayed) = run_sequence(seed, SELECTION_STEPS);
         assert_eq!(
-            replayed.next_task(),
-            graph.next_task(),
+            replayed.next_task(None).unwrap(),
+            graph.next_task(None).unwrap(),
             "seed {seed} diverged on replay"
         );
     }
@@ -918,8 +945,8 @@ fn select_seeded_graphs_agree_with_an_independent_recomputation() {
 /// counts.
 fn check_selection(graph: &Graph, scope: Option<&EpicId>, seed: u64) {
     let answer = match scope {
-        None => graph.next_task(),
-        Some(epic) => graph.next_task_of_epic(epic).unwrap(),
+        None => graph.next_task(None).unwrap(),
+        Some(epic) => graph.next_task_of_epic(epic, None).unwrap(),
     };
     let naive = naive_select(graph, scope);
     let order = match scope {
@@ -1140,15 +1167,15 @@ fn select_a_deep_chain_returns_the_first_actionable_not_the_last() {
     for (from, to) in [(1, 2), (2, 3), (3, 4)] {
         graph.link_blocks(task_edge(from, to)).unwrap();
     }
-    assert_eq!(graph.next_task().task, Some(task_id(1)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(1)));
 
     close_task(&mut graph, 1, at(20));
-    assert_eq!(graph.next_task().task, Some(task_id(2)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(2)));
     close_task(&mut graph, 2, at(21));
-    assert_eq!(graph.next_task().task, Some(task_id(3)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(3)));
     // The epic scope walks the same chain.
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(1)).unwrap().task,
+        graph.next_task_of_epic(&epic_id(1), None).unwrap().task,
         Some(task_id(3))
     );
 }
@@ -1183,9 +1210,13 @@ fn select_epic_scope_walks_the_induced_order() {
         vec![task_id(5), task_id(6)],
         "the induced order the epic scope must walk"
     );
-    assert_eq!(graph.next_task().task, Some(task_id(6)), "repo scope");
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(2)).unwrap().task,
+        graph.next_task(None).unwrap().task,
+        Some(task_id(6)),
+        "repo scope"
+    );
+    assert_eq!(
+        graph.next_task_of_epic(&epic_id(2), None).unwrap().task,
         Some(task_id(5)),
         "the epic scope diverges from the filtered repo order"
     );
@@ -1210,9 +1241,13 @@ fn select_epic_scope_walks_the_induced_order() {
     // Single epic: the repo scope walks the same list and answers the
     // same, which is the point — the divergence in (ii) is against the
     // ascending-id walk, not between the scopes.
-    assert_eq!(graph.next_task().task, Some(task_id(3)), "repo scope");
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(1)).unwrap().task,
+        graph.next_task(None).unwrap().task,
+        Some(task_id(3)),
+        "repo scope"
+    );
+    assert_eq!(
+        graph.next_task_of_epic(&epic_id(1), None).unwrap().task,
         Some(task_id(3)),
         "the epic scope is not an ascending-id walk"
     );
@@ -1247,9 +1282,13 @@ fn select_epic_scope_walks_the_induced_order() {
     // is against the greedy walk, not between the scopes. A greedy
     // rewrite of the repo-scoped entry point alone is a different
     // residual, and this is the assertion that catches it.
-    assert_eq!(graph.next_task().task, Some(task_id(2)), "repo scope");
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(1)).unwrap().task,
+        graph.next_task(None).unwrap().task,
+        Some(task_id(2)),
+        "repo scope"
+    );
+    assert_eq!(
+        graph.next_task_of_epic(&epic_id(1), None).unwrap().task,
         Some(task_id(2)),
         "the epic scope is not a chain-following greedy walk"
     );

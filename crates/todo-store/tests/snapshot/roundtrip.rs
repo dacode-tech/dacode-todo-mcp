@@ -6,7 +6,9 @@ use std::fs;
 
 use tempfile::TempDir;
 use todo_domain::{BlocksEdge, Graph};
-use todo_store::{DataRoot, FORMAT_VERSION, JsonlStore, Store, TaskPatch, from_bytes, to_bytes};
+use todo_store::{
+    DataRoot, Event, FORMAT_VERSION, JsonlStore, Store, TaskPatch, from_bytes, to_bytes,
+};
 
 use super::fixtures::{
     SnapshotMirror, build_burned_number_store, build_golden_store, dir_entries, snapshot_bytes,
@@ -16,7 +18,7 @@ use super::timeline::{
     at, doc_id, epic_draft, epic_id, log_path, repo, task_draft, task_id, timeline_first_half,
     timeline_second_half,
 };
-use crate::common::assert_golden;
+use crate::common::{assert_golden, golden_path};
 
 // =================================================================
 // Replay equality (required test 1).
@@ -179,17 +181,22 @@ fn the_golden_fixture_snapshot_matches_its_golden() {
     let document = SnapshotMirror::read(&path);
     assert_eq!(document.log_offset, offset);
     assert_eq!(document.format_version, FORMAT_VERSION);
-    // The four distinct counters, named per kind — a transposition of
-    // `from_highest`'s positional arguments cannot pass.
+    // The counters, named per kind — a transposition of `from_highest`'s
+    // positional arguments cannot pass.
     assert_eq!(
         (
             document.counters.epic,
             document.counters.task,
             document.counters.decision,
-            document.counters.doc
+            document.counters.doc,
+            document.counters.wave
         ),
-        (3, 4, 1, 2)
+        (3, 4, 1, 2, 1)
     );
+    // The wave and U1's membership are in the document (D32).
+    assert_eq!(document.waves.len(), 1);
+    assert_eq!(document.waves[0].id, "camera:W1".parse().unwrap());
+    assert_eq!(document.tasks[0].wave, Some("camera:W1".parse().unwrap()));
     // The burned gap is in the document as an absent node: U3/U4 and E3
     // are gone while the counters hold their numbers.
     assert!(document.tasks.iter().all(|task| task.id.number() <= 2));
@@ -200,64 +207,173 @@ fn the_golden_fixture_snapshot_matches_its_golden() {
 }
 
 // =================================================================
-// The v1 pair under the v2 reader (§15's strict superset).
+// The v2 pair under the v3 reader (§4's strict superset, D32).
 // =================================================================
 
 #[test]
-fn a_v1_snapshot_and_log_pair_loads_under_the_v2_reader() {
-    // A genuine v1 pair, built by string surgery on real v2 bytes: the
-    // version numbers spelled down to 1 and the `estimate` fields
-    // stripped from both files — exactly the pre-bump format's shape.
-    // The snapshot's `log_offset` is re-based to the stripped log's new
-    // length, so the pair stays consistent the way a real one was.
+fn a_v2_snapshot_and_log_pair_loads_under_the_v3_reader() {
+    // A genuine v2 pair, built by string surgery on real v3 bytes: the
+    // version numbers spelled down to 2, the wave events dropped, and
+    // every wave field stripped from both files — exactly the pre-D32
+    // format's shape. The snapshot's `log_offset` is re-based to the
+    // stripped log's new length, so the pair stays consistent the way a
+    // real one was.
     let dir = TempDir::new().unwrap();
     let path = log_path(&dir);
     let mut store = build_golden_store(&path);
     store.snapshot().unwrap();
-    let written: Graph = store.graph().clone();
     drop(store);
 
-    let log_v2 = fs::read(&path).unwrap();
-    let snapshot_v2 = snapshot_bytes(&path);
-    let to_v1 = |bytes: &[u8]| -> Vec<u8> {
-        String::from_utf8_lossy(bytes)
-            .replace("\"format_version\":2", "\"format_version\":1")
-            .replace("\"estimate\":null,", "")
-            .into_bytes()
+    let log_v3 = fs::read(&path).unwrap();
+    let snapshot_v3 = snapshot_bytes(&path);
+    let strip_task_wave = |text: &str| -> String {
+        text.replace("{\"wave\":\"camera:W1\"},", "{")
+            .replace("{\"wave\":\"camera:W1\"}", "{}")
+            .replace("{\"wave\":null,", "{")
+            .replace("{\"wave\":null}", "{}")
+            .replace(",\"wave\":\"camera:W1\"", "")
+            .replace(",\"wave\":null", "")
     };
-    let log_v1 = to_v1(&log_v2);
+    let mut log_v2 = String::new();
+    for line in super::timeline::lines(&log_v3) {
+        let text = String::from_utf8_lossy(line).into_owned();
+        if text.contains("\"kind\":\"wave_add\"") || text.contains("\"kind\":\"wave_update\"") {
+            continue;
+        }
+        log_v2.push_str(
+            &strip_task_wave(&text).replace("\"format_version\":3", "\"format_version\":2"),
+        );
+    }
+    let log_v2 = log_v2.into_bytes();
     // Non-vacuity: the surgery really moved bytes.
-    assert!(log_v1.len() < log_v2.len());
-    assert!(!String::from_utf8_lossy(&log_v1).contains("estimate"));
+    assert!(log_v2.len() < log_v3.len());
+    assert!(!String::from_utf8_lossy(&log_v2).contains("wave_add"));
+    assert!(!String::from_utf8_lossy(&log_v2).contains("\"wave\":"));
 
-    let snapshot_text = String::from_utf8_lossy(&snapshot_v2).into_owned();
-    let stripped = snapshot_text
-        .replace("\"format_version\":2", "\"format_version\":1")
-        .replace("\"estimate\":null,", "");
-    let snapshot_v1 = stripped
+    let mut snapshot_v2 = strip_task_wave(&String::from_utf8_lossy(&snapshot_v3))
+        .replace("\"format_version\":3", "\"format_version\":2")
+        .replace(",\"wave\":1", "");
+    let waves_start = snapshot_v2
+        .find("\"waves\":[")
+        .expect("the v3 snapshot carries waves");
+    let waves_end = {
+        let bytes = snapshot_v2.as_bytes();
+        let mut depth = 0usize;
+        let mut end = None;
+        for (index, byte) in bytes.iter().enumerate().skip(waves_start) {
+            match byte {
+                b'[' => depth += 1,
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(index + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        end.expect("the waves array closes")
+    };
+    // Drop the array and the comma that follows it.
+    snapshot_v2.replace_range(waves_start..waves_end + 1, "");
+    let snapshot_v2 = snapshot_v2
         .replace(
+            &format!("\"log_offset\":{}", log_v3.len()),
             &format!("\"log_offset\":{}", log_v2.len()),
-            &format!("\"log_offset\":{}", log_v1.len()),
         )
         .into_bytes();
-    assert!(snapshot_v1.len() < snapshot_v2.len());
+    assert!(snapshot_v2.len() < snapshot_v3.len());
 
-    let v1_dir = TempDir::new().unwrap();
-    let v1_path = log_path(&v1_dir);
-    fs::write(&v1_path, &log_v1).unwrap();
-    fs::write(snapshot_path(&v1_path), &snapshot_v1).unwrap();
+    let v2_dir = TempDir::new().unwrap();
+    let v2_path = log_path(&v2_dir);
+    fs::write(&v2_path, &log_v2).unwrap();
+    fs::write(snapshot_path(&v2_path), &snapshot_v2).unwrap();
 
-    // The v2 reader restores the v1 snapshot and replays the v1 tail:
-    // the same graph, every estimate `None` — the absent field's
-    // reading. The header migrated in place on the write-capable open.
-    let reopened = JsonlStore::open_log(&v1_path).unwrap();
-    assert_eq!(reopened.graph(), &written);
+    // The v3 reader restores the v2 snapshot and replays the v2 tail:
+    // an empty wave set, every task's wave `None`, and the same graph a
+    // whole-log replay of the same bytes yields.
+    let reopened = JsonlStore::open_log(&v2_path).unwrap();
+    assert_eq!(reopened.graph().waves().count(), 0);
+    assert_eq!(reopened.graph().counters().wave(), 0);
     for task in reopened.graph().tasks() {
-        assert_eq!(task.estimate, None);
+        assert_eq!(task.wave, None);
     }
-    let migrated = fs::read(&v1_path).unwrap();
-    assert!(migrated.starts_with(b"{\"format_version\":2}\n"));
-    assert_eq!(&migrated[21..], &log_v1[21..]);
+    let migrated = fs::read(&v2_path).unwrap();
+    assert!(migrated.starts_with(b"{\"format_version\":3}\n"));
+    assert_eq!(&migrated[21..], &log_v2[21..]);
+
+    let restored = reopened.graph().clone();
+    drop(reopened);
+    fs::rename(
+        snapshot_path(&v2_path),
+        v2_dir.path().join("snapshot.aside"),
+    )
+    .unwrap();
+    let whole_log = JsonlStore::open_log(&v2_path).unwrap();
+    assert_eq!(whole_log.graph(), &restored);
+}
+
+// =================================================================
+// The real v2 snapshot artifact under the v3 reader (D32).
+// =================================================================
+
+#[test]
+fn the_real_v2_snapshot_restores_under_the_v3_reader() {
+    // The checked-in snapshot.v2 golden — the pre-D32 document a real
+    // v2 build wrote — restored by the v3 reader beside a log that
+    // covers exactly its `log_offset`. The covered region is skipped
+    // without parsing, so padding stands in for the v2 events it
+    // recorded; the snapshot is the evidence.
+    let snapshot = fs::read(golden_path("snapshot.v2")).unwrap();
+    let offset = 4134usize;
+    let dir = TempDir::new().unwrap();
+    let path = log_path(&dir);
+
+    let mut log = br#"{"format_version":3}"#.to_vec();
+    log.push(b'\n');
+    log.extend_from_slice(
+        &to_bytes(&Event::RepoRegister {
+            ts: at("2026-09-25T08:00:00Z"),
+            repo: repo(),
+        })
+        .unwrap(),
+    );
+    log.push(b'\n');
+    assert!(log.len() < offset, "the seed fits under the coverage point");
+    log.resize(offset - 1, b'x');
+    log.push(b'\n');
+    assert_eq!(log.len(), offset);
+    fs::write(&path, &log).unwrap();
+    fs::write(snapshot_path(&path), &snapshot).unwrap();
+
+    let store = JsonlStore::open_log(&path).unwrap();
+    let graph = store.graph();
+    // The v2 document has no wave set and no wave counter: both read as
+    // empty/zero under the v3 schema.
+    assert_eq!(graph.waves().count(), 0);
+    assert_eq!(graph.counters().wave(), 0);
+    // Its counters, graph and edges restore whole.
+    assert_eq!(
+        (
+            graph.counters().epic(),
+            graph.counters().task(),
+            graph.counters().decision(),
+            graph.counters().doc()
+        ),
+        (3, 4, 1, 2)
+    );
+    assert_eq!(graph.tasks().count(), 2);
+    assert!(graph.tasks().all(|task| task.wave.is_none()));
+    assert_eq!(graph.epics().count(), 2);
+    assert_eq!(graph.decisions().count(), 1);
+    assert_eq!(graph.docs().count(), 2);
+    assert_eq!(graph.blocks_edges().len(), 2);
+    assert_eq!(graph.relates_pairs(), vec![(task_id(1), task_id(2))]);
+    // The repo node is the snapshot's current one, not the registration
+    // (the log's seed above carries the registration).
+    assert_eq!(graph.repo().name, "Camera (v2)");
+    assert_eq!(graph.repo().path, "/srv/checkouts/camera");
 }
 
 // =================================================================
@@ -295,6 +411,7 @@ fn two_event_orders_reaching_one_state_are_deterministic() {
     let ts_relate = || at("2026-09-25T10:05:00Z");
     let ts_patch = || at("2026-09-25T10:10:00Z");
     let patch = || TaskPatch {
+        wave: None,
         title: Some("Bring up the sensor and hold the line".to_owned()),
         ..TaskPatch::default()
     };

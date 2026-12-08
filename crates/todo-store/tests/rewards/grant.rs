@@ -87,6 +87,7 @@ fn wontfix_grants_nothing() {
             task,
             at("2026-09-25T10:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Wontfix),
                 ..TaskPatch::default()
             },
@@ -110,6 +111,7 @@ fn a_non_closure_patch_grants_nothing() {
             task,
             at("2026-09-25T10:00:00Z"),
             TaskPatch {
+                wave: None,
                 title: Some("Bring up the sensor (renamed)".to_owned()),
                 ..TaskPatch::default()
             },
@@ -144,6 +146,7 @@ fn a_patch_on_an_already_closed_task_grants_nothing_twice() {
             task,
             at("2026-09-25T10:30:00Z"),
             TaskPatch {
+                wave: None,
                 title: Some("Bring up the sensor (final)".to_owned()),
                 ..TaskPatch::default()
             },
@@ -214,6 +217,7 @@ fn the_estimate_rides_the_creation_event_and_survives_replay() {
     let estimated = store
         .add_task(
             TaskDraft {
+                wave: None,
                 estimate: Some(Size::Xl),
                 ..task_draft(&first_epic(), "the pre-flight guess")
             },
@@ -256,6 +260,7 @@ fn a_rejected_closure_grants_nothing() {
             task.clone(),
             at("2026-09-25T10:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 ..TaskPatch::default()
             },

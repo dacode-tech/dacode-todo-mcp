@@ -25,7 +25,7 @@
 //! line discipline), fields in declaration order, `repos` sorted by slug
 //! ascending — the sort is an invariant of [`Registry`], established on
 //! load and on write, so two runs over the same registrations are
-//! byte-identical (§8). Pinned by `tests/golden/registry.v1.golden`.
+//! byte-identical (§8). Pinned by `tests/golden/registry.v3.golden`.
 //!
 //! Faults: a **missing** `registry.json` loads as an empty registry and
 //! creates nothing — a fresh root legitimately has none, and a read path
@@ -122,7 +122,7 @@ impl Registry {
     fn parse(bytes: &[u8]) -> Result<Self, StoreError> {
         let probe: VersionProbe =
             from_bytes(bytes).map_err(|error| corrupt(CONTEXT_PARSE, &error))?;
-        // The predecessor is readable (§15's strict superset — a v1
+        // The predecessor is readable (§4's strict superset — a v2
         // registry is an existing root's, and this build must keep
         // loading it); the next save rewrites it as the current
         // version. Anything else is the migration question.

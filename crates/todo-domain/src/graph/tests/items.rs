@@ -129,7 +129,7 @@ fn items_batch_is_the_actionable_prefix_in_canonical_order() {
     );
     // The batch skips the held U2/U4, the terminal U6 and the deferred
     // U5, and keeps the order's sequence.
-    let batch = graph.next_items(u64::MAX);
+    let batch = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(ids(&batch), vec![task_id(1), task_id(3)]);
     assert_eq!(batch.deferred, summary(1, 1));
     assert_eq!(
@@ -144,12 +144,12 @@ fn items_batch_is_the_actionable_prefix_in_canonical_order() {
 #[test]
 fn items_limit_truncates_and_never_reorders() {
     let graph = interleaved_graph();
-    let full = ids(&graph.next_items(u64::MAX));
+    let full = ids(&graph.next_items(None, u64::MAX).unwrap());
     assert_eq!(full, vec![task_id(1), task_id(3)]);
 
     // `limit = 0` is an empty answer with the summary still present —
     // a value, not an error (§6.1's list is closed).
-    let zero = graph.next_items(0);
+    let zero = graph.next_items(None, 0).unwrap();
     assert!(zero.items.is_empty());
     assert_eq!(zero.deferred, summary(1, 1));
 
@@ -157,12 +157,12 @@ fn items_limit_truncates_and_never_reorders() {
     // summary does not depend on the limit: it is over the scope, not
     // over the batch.
     for limit in [1u64, 2, 3, 100] {
-        let batch = graph.next_items(limit);
+        let batch = graph.next_items(None, limit).unwrap();
         let expected: Vec<TaskId> = full.iter().take(limit as usize).cloned().collect();
         assert_eq!(ids(&batch), expected, "limit {limit}");
         assert_eq!(batch.deferred, summary(1, 1), "limit {limit}");
     }
-    assert_eq!(ids(&graph.next_items(1)), vec![task_id(1)]);
+    assert_eq!(ids(&graph.next_items(None, 1).unwrap()), vec![task_id(1)]);
 }
 
 #[test]
@@ -179,7 +179,7 @@ fn items_rows_carry_each_tasks_priority() {
     low.priority = Some(Priority::Low);
     graph.insert_task(low).unwrap();
     graph.insert_task(task_node(3, 1, Status::Open)).unwrap();
-    let answer = graph.next_items(u64::MAX);
+    let answer = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(
         ids(&answer),
         vec![task_id(1), task_id(2), task_id(3)],
@@ -216,7 +216,7 @@ fn items_repo_and_epic_rows_are_all_actionable() {
     graph.link_blocks(task_edge(1, 2)).unwrap();
     graph.link_blocks(task_edge(4, 5)).unwrap();
 
-    let repo = graph.next_items(u64::MAX);
+    let repo = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(ids(&repo), vec![task_id(1), task_id(3), task_id(5)]);
     // D7's redundancy invariant, checked against the production
     // predicate rather than a restated status match.
@@ -226,7 +226,9 @@ fn items_repo_and_epic_rows_are_all_actionable() {
     }
 
     for (epic, expected) in [(1u64, vec![1u64]), (2, vec![3, 5])] {
-        let batch = graph.next_items_of_epic(&epic_id(epic), u64::MAX).unwrap();
+        let batch = graph
+            .next_items_of_epic(&epic_id(epic), None, u64::MAX)
+            .unwrap();
         assert_eq!(
             ids(&batch),
             expected.into_iter().map(task_id).collect::<Vec<_>>(),
@@ -291,7 +293,7 @@ fn items_weight_counts_dependent_nodes_not_paths() {
 
     // Repo scope: only U1 is actionable — everything else is held by an
     // open predecessor.
-    let repo = graph.next_items(u64::MAX);
+    let repo = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(repo.items, vec![row(1, vec![], vec![2, 3], 5, true)]);
 
     // Task scope walks every dependent and spells each weight out.
@@ -321,7 +323,7 @@ fn items_weight_is_structural_and_counts_terminal_dependents() {
     graph.link_blocks(task_edge(1, 2)).unwrap();
     graph.link_blocks(task_edge(2, 3)).unwrap();
 
-    let repo = graph.next_items(u64::MAX);
+    let repo = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(
         repo.items,
         vec![
@@ -362,7 +364,7 @@ fn items_annotations_never_reorder() {
 
     let order = graph.canonical_order();
     assert_eq!(order, vec![task_id(1), task_id(2), task_id(3), task_id(4)]);
-    let batch = graph.next_items(u64::MAX);
+    let batch = graph.next_items(None, u64::MAX).unwrap();
     let expected_prefix: Vec<TaskId> = order
         .iter()
         .filter(|id| graph.is_actionable(id))
@@ -384,7 +386,9 @@ fn items_annotations_never_reorder() {
     // Epic scope: the induced order is the same list here, and the
     // batch must be its prefix too.
     let scoped_order = graph.canonical_order_of_epic(&epic_id(1)).unwrap();
-    let scoped = graph.next_items_of_epic(&epic_id(1), u64::MAX).unwrap();
+    let scoped = graph
+        .next_items_of_epic(&epic_id(1), None, u64::MAX)
+        .unwrap();
     assert_eq!(scoped_order, order);
     assert_eq!(ids(&scoped), expected_prefix);
 
@@ -437,8 +441,8 @@ fn items_weight_does_not_rank() {
     let plain = build(false);
     let weighted = build(true);
 
-    let plain_batch = plain.next_items(u64::MAX);
-    let weighted_batch = weighted.next_items(u64::MAX);
+    let plain_batch = plain.next_items(None, u64::MAX).unwrap();
+    let weighted_batch = weighted.next_items(None, u64::MAX).unwrap();
     // Equal batches — same ids, same sequence — although the weights
     // differ: the edge structure moved the annotation, not the order.
     assert_eq!(ids(&plain_batch), ids(&weighted_batch));
@@ -449,8 +453,12 @@ fn items_weight_does_not_rank() {
     assert_eq!(weighted_weights, vec![1, 1]);
     // The same through the epic scope.
     assert_eq!(
-        ids(&plain.next_items_of_epic(&epic_id(1), u64::MAX).unwrap()),
-        ids(&weighted.next_items_of_epic(&epic_id(1), u64::MAX).unwrap())
+        ids(&plain
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
+            .unwrap()),
+        ids(&weighted
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
+            .unwrap())
     );
 }
 
@@ -476,16 +484,16 @@ fn items_next_task_is_the_limit_one_case() {
 
     // Repo scope: the limit=1 row is `next_task`'s answer, and the two
     // summaries are equal.
-    let single = graph.next_items(1);
-    let next = graph.next_task();
+    let single = graph.next_items(None, 1).unwrap();
+    let next = graph.next_task(None).unwrap();
     assert_eq!(next.task, Some(task_id(1)));
     assert_eq!(ids(&single), vec![task_id(1)]);
     assert_eq!(single.deferred, next.deferred);
     assert_eq!(single.deferred, summary(1, 1));
 
     // Epic scope E1: the same pairing.
-    let scoped_single = graph.next_items_of_epic(&epic_id(1), 1).unwrap();
-    let scoped_next = graph.next_task_of_epic(&epic_id(1)).unwrap();
+    let scoped_single = graph.next_items_of_epic(&epic_id(1), None, 1).unwrap();
+    let scoped_next = graph.next_task_of_epic(&epic_id(1), None).unwrap();
     assert_eq!(scoped_next.task, Some(task_id(1)));
     assert_eq!(ids(&scoped_single), vec![task_id(1)]);
     assert_eq!(scoped_single.deferred, scoped_next.deferred);
@@ -493,8 +501,10 @@ fn items_next_task_is_the_limit_one_case() {
     // The None/empty pairing: E2's only task is held cross-epic, so
     // `next_task` answers None and every limit answers an empty batch,
     // summaries equal.
-    let held = graph.next_items_of_epic(&epic_id(2), u64::MAX).unwrap();
-    let held_next = graph.next_task_of_epic(&epic_id(2)).unwrap();
+    let held = graph
+        .next_items_of_epic(&epic_id(2), None, u64::MAX)
+        .unwrap();
+    let held_next = graph.next_task_of_epic(&epic_id(2), None).unwrap();
     assert_eq!(held_next.task, None);
     assert!(held.items.is_empty());
     assert_eq!(held.deferred, held_next.deferred);
@@ -519,7 +529,9 @@ fn items_epic_scope_honors_a_cross_epic_predecessor() {
         graph.canonical_order_of_epic(&epic_id(2)).unwrap(),
         vec![task_id(1), task_id(2), task_id(5), task_id(4)]
     );
-    let batch = graph.next_items_of_epic(&epic_id(2), u64::MAX).unwrap();
+    let batch = graph
+        .next_items_of_epic(&epic_id(2), None, u64::MAX)
+        .unwrap();
     assert_eq!(
         batch.items,
         vec![
@@ -531,7 +543,7 @@ fn items_epic_scope_honors_a_cross_epic_predecessor() {
     // The limit=1 row is the scoped `next_task` answer: U2, not the
     // induced order's first id U1.
     assert_eq!(
-        graph.next_task_of_epic(&epic_id(2)).unwrap().task,
+        graph.next_task_of_epic(&epic_id(2), None).unwrap().task,
         Some(task_id(2))
     );
 }
@@ -558,7 +570,9 @@ fn items_epic_scope_walks_the_induced_order() {
         vec![task_id(5), task_id(6)],
         "the induced order the epic scope must walk"
     );
-    let batch = graph.next_items_of_epic(&epic_id(2), u64::MAX).unwrap();
+    let batch = graph
+        .next_items_of_epic(&epic_id(2), None, u64::MAX)
+        .unwrap();
     assert_eq!(
         batch.items,
         vec![
@@ -588,8 +602,11 @@ fn items_task_scope_summary_is_over_the_dependents() {
     graph.link_blocks(task_edge(1, 2)).unwrap();
     graph.link_blocks(task_edge(4, 3)).unwrap();
 
-    assert_eq!(graph.next_items(u64::MAX).deferred, summary(1, 1));
-    assert_eq!(graph.next_task().deferred, summary(1, 1));
+    assert_eq!(
+        graph.next_items(None, u64::MAX).unwrap().deferred,
+        summary(1, 1)
+    );
+    assert_eq!(graph.next_task(None).unwrap().deferred, summary(1, 1));
     let scoped = graph.next_items_of_task(&task_id(1), u64::MAX).unwrap();
     assert_eq!(scoped.deferred, summary(0, 0));
     assert_eq!(ids(&scoped), vec![task_id(2)]);
@@ -605,7 +622,10 @@ fn items_task_scope_summary_is_over_the_dependents() {
         .unwrap();
     let scoped = graph.next_items_of_task(&task_id(1), u64::MAX).unwrap();
     assert_eq!(scoped.deferred, summary(1, 0));
-    assert_eq!(graph.next_items(u64::MAX).deferred, summary(2, 1));
+    assert_eq!(
+        graph.next_items(None, u64::MAX).unwrap().deferred,
+        summary(2, 1)
+    );
 }
 
 #[test]
@@ -634,7 +654,7 @@ fn items_unknown_epic_and_task_are_unknown_id() {
     graph.insert_task(task_node(1, 1, Status::Open)).unwrap();
     let before = digest(&graph);
 
-    let epic = graph.next_items_of_epic(&epic_id(9), 10);
+    let epic = graph.next_items_of_epic(&epic_id(9), None, 10);
     assert_eq!(outcome(&epic), "unknown_id");
     assert_eq!(
         epic,
@@ -656,7 +676,7 @@ fn items_unknown_epic_and_task_are_unknown_id() {
 
     assert_eq!(digest(&graph), before, "a rejected read touched state");
     // The repo-scoped answer on the same graph is unaffected.
-    assert_eq!(ids(&graph.next_items(10)), vec![task_id(1)]);
+    assert_eq!(ids(&graph.next_items(None, 10).unwrap()), vec![task_id(1)]);
 }
 
 #[test]
@@ -664,7 +684,7 @@ fn items_empty_and_degenerate_scopes_are_values() {
     // The empty graph.
     let empty = empty_graph();
     assert_eq!(
-        empty.next_items(10),
+        empty.next_items(None, 10).unwrap(),
         NextItems {
             items: Vec::new(),
             deferred: summary(0, 0),
@@ -673,9 +693,9 @@ fn items_empty_and_degenerate_scopes_are_values() {
 
     // An epic without tasks, both list entry points.
     let taskless = graph_with_epics(1);
-    assert!(taskless.next_items(10).items.is_empty());
+    assert!(taskless.next_items(None, 10).unwrap().items.is_empty());
     assert_eq!(
-        taskless.next_items_of_epic(&epic_id(1), 10).unwrap(),
+        taskless.next_items_of_epic(&epic_id(1), None, 10).unwrap(),
         NextItems {
             items: Vec::new(),
             deferred: summary(0, 0),
@@ -691,9 +711,9 @@ fn items_empty_and_degenerate_scopes_are_values() {
     let mut done = graph_with_epics(1);
     done.insert_task(task_node(1, 1, Status::Closed)).unwrap();
     done.insert_task(task_node(2, 1, Status::Wontfix)).unwrap();
-    assert!(done.next_items(10).items.is_empty());
+    assert!(done.next_items(None, 10).unwrap().items.is_empty());
     assert_eq!(
-        done.next_items_of_epic(&epic_id(1), 10).unwrap(),
+        done.next_items_of_epic(&epic_id(1), None, 10).unwrap(),
         NextItems {
             items: Vec::new(),
             deferred: summary(0, 0),
@@ -747,8 +767,8 @@ fn all_scopes(graph: &Graph) -> Vec<Scope> {
 
 fn production_items(graph: &Graph, scope: &Scope, limit: u64) -> NextItems {
     match scope {
-        Scope::Repo => graph.next_items(limit),
-        Scope::Epic(epic) => graph.next_items_of_epic(epic, limit).unwrap(),
+        Scope::Repo => graph.next_items(None, limit).unwrap(),
+        Scope::Epic(epic) => graph.next_items_of_epic(epic, None, limit).unwrap(),
         Scope::Task(root) => graph.next_items_of_task(root, limit).unwrap(),
     }
 }
@@ -768,8 +788,8 @@ fn items_seeded_graphs_agree_with_an_independent_recomputation() {
         // The same seed replayed gives the same batches.
         let (_again, replayed) = run_sequence(seed, ITEMS_STEPS);
         assert_eq!(
-            replayed.next_items(LIMIT),
-            graph.next_items(LIMIT),
+            replayed.next_items(None, LIMIT).unwrap(),
+            graph.next_items(None, LIMIT).unwrap(),
             "seed {seed} diverged on replay"
         );
     }
@@ -816,12 +836,12 @@ fn check_scope(graph: &Graph, scope: &Scope, limit: u64, seed: u64) {
     match scope {
         Scope::Repo => assert_eq!(
             answer.deferred,
-            graph.next_task().deferred,
+            graph.next_task(None).unwrap().deferred,
             "seed {seed}: repo summaries disagree with next_task"
         ),
         Scope::Epic(epic) => assert_eq!(
             answer.deferred,
-            graph.next_task_of_epic(epic).unwrap().deferred,
+            graph.next_task_of_epic(epic, None).unwrap().deferred,
             "seed {seed}: scope {label} summaries disagree with next_task"
         ),
         Scope::Task(_) => {}
@@ -948,18 +968,18 @@ fn items_next_task_agrees_with_the_first_row() {
     graph.link_blocks(task_edge(2, 3)).unwrap();
     graph.link_blocks(task_edge(3, 4)).unwrap();
 
-    let batch = graph.next_items(u64::MAX);
+    let batch = graph.next_items(None, u64::MAX).unwrap();
     assert_eq!(batch.items.len(), 2);
     assert_eq!(batch.items[0].weight, 0);
     assert_eq!(batch.items[1].weight, 1);
     assert_eq!(
-        graph.next_task().task,
+        graph.next_task(None).unwrap().task,
         batch.items.first().map(|item| item.task.clone())
     );
-    assert_eq!(graph.next_task().task, Some(task_id(1)));
+    assert_eq!(graph.next_task(None).unwrap().task, Some(task_id(1)));
     assert_eq!(
         graph
-            .next_items_of_epic(&epic_id(1), u64::MAX)
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
             .unwrap()
             .items,
         batch.items
@@ -971,8 +991,8 @@ fn items_next_task_agrees_with_the_first_row() {
     // None/empty pairing is the same assertion's other half.
     for seed in GRAPH_SEEDS {
         let (_log, graph) = run_sequence(seed, ITEMS_STEPS);
-        let next = graph.next_task();
-        let batch = graph.next_items(u64::MAX);
+        let next = graph.next_task(None).unwrap();
+        let batch = graph.next_items(None, u64::MAX).unwrap();
         assert_eq!(
             next.task,
             batch.items.first().map(|item| item.task.clone()),
@@ -983,8 +1003,8 @@ fn items_next_task_agrees_with_the_first_row() {
             .map(|epic| epic.id.clone())
             .collect::<Vec<_>>()
         {
-            let next = graph.next_task_of_epic(&epic).unwrap();
-            let batch = graph.next_items_of_epic(&epic, u64::MAX).unwrap();
+            let next = graph.next_task_of_epic(&epic, None).unwrap();
+            let batch = graph.next_items_of_epic(&epic, None, u64::MAX).unwrap();
             assert_eq!(
                 next.task,
                 batch.items.first().map(|item| item.task.clone()),
@@ -1192,9 +1212,16 @@ fn shuffle<T>(rng: &mut Rng, items: &mut [T]) {
 /// Every answer of the sample state, for the twice-run and shuffled-
 /// rebuild comparisons.
 fn all_answers(graph: &Graph) -> Vec<NextItems> {
-    let mut answers = vec![graph.next_items(LIMIT), graph.next_items(u64::MAX)];
+    let mut answers = vec![
+        graph.next_items(None, LIMIT).unwrap(),
+        graph.next_items(None, u64::MAX).unwrap(),
+    ];
     for epic in 1..=3 {
-        answers.push(graph.next_items_of_epic(&epic_id(epic), u64::MAX).unwrap());
+        answers.push(
+            graph
+                .next_items_of_epic(&epic_id(epic), None, u64::MAX)
+                .unwrap(),
+        );
     }
     for task in 1..=7 {
         answers.push(graph.next_items_of_task(&task_id(task), u64::MAX).unwrap());
@@ -1222,7 +1249,7 @@ fn items_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
         ]
     );
     assert_eq!(
-        graph.next_items(u64::MAX),
+        graph.next_items(None, u64::MAX).unwrap(),
         NextItems {
             items: vec![
                 row(1, vec![], vec![], 0, true),
@@ -1233,7 +1260,9 @@ fn items_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
         "repo scope"
     );
     assert_eq!(
-        graph.next_items_of_epic(&epic_id(1), u64::MAX).unwrap(),
+        graph
+            .next_items_of_epic(&epic_id(1), None, u64::MAX)
+            .unwrap(),
         NextItems {
             items: vec![row(1, vec![], vec![], 0, true)],
             deferred: summary(1, 1),
@@ -1241,7 +1270,9 @@ fn items_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
         "E1"
     );
     assert_eq!(
-        graph.next_items_of_epic(&epic_id(2), u64::MAX).unwrap(),
+        graph
+            .next_items_of_epic(&epic_id(2), None, u64::MAX)
+            .unwrap(),
         NextItems {
             items: Vec::new(),
             deferred: summary(0, 0),
@@ -1249,7 +1280,9 @@ fn items_is_a_function_of_state_across_reruns_and_shuffled_insertion() {
         "E2: the open gate holds every task under it"
     );
     assert_eq!(
-        graph.next_items_of_epic(&epic_id(3), u64::MAX).unwrap(),
+        graph
+            .next_items_of_epic(&epic_id(3), None, u64::MAX)
+            .unwrap(),
         NextItems {
             items: vec![row(6, vec![], vec![7], 1, true)],
             deferred: summary(0, 0),

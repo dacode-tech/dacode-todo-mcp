@@ -17,13 +17,13 @@
 //!
 //! Current surface (spec §3 and §5): the core value types — identity
 //! ([`RepoSlug`], the typed node ids [`TaskId`]/[`EpicId`]/
-//! [`DecisionId`]/[`DocId`]), time values ([`Timestamp`], [`Date`]),
-//! [`References`], the status/kind vocabularies with the closure
-//! discipline ([`Task::validate`], [`Decision::validate`]), the §15
-//! size vocabulary and rewards half ([`Size`], [`RewardsConfig`],
+//! [`DecisionId`]/[`DocId`]/[`WaveId`]), time values ([`Timestamp`],
+//! [`Date`]), [`References`], the status/kind vocabularies with the
+//! closure discipline ([`Task::validate`], [`Decision::validate`]), the
+//! §15 size vocabulary and rewards half ([`Size`], [`RewardsConfig`],
 //! [`reward()`] — the computation, with the task's `estimate` as the
-//! vocabulary's storage half), and the five node structs ([`Repo`],
-//! [`Epic`], [`Task`], [`Decision`], [`Doc`]) —
+//! vocabulary's storage half), and the six node structs ([`Repo`],
+//! [`Epic`], [`Task`], [`Decision`], [`Doc`], [`Wave`]) —
 //! plus the in-memory task graph over them: [`Graph`] holds one
 //! repository's nodes, its §5.1 edges and the §3 id-allocation counters,
 //! enforcing the `parent` tree, the acyclic `blocks` DAG
@@ -34,22 +34,23 @@
 //! the D6 tiebreaker (topology, epic registration order, task id) — and
 //! §5.2's selection half on top of that: [`Graph::next_task`] and
 //! [`Graph::next_task_of_epic`] answer with the first actionable task
-//! and the deferred summary ([`NextTask`], [`DeferredSummary`]), over
+//! in an optional wave scope (D32) and the deferred summary
+//! ([`NextTask`], [`DeferredSummary`]), over
 //! the [`Graph::is_actionable`] and [`Graph::is_until_satisfied`]
 //! predicates, and §5.2's batch half beside it: [`Graph::next_items`],
 //! [`Graph::next_items_of_epic`] and [`Graph::next_items_of_task`]
 //! answer with the annotated batch — a scope's actionable nodes, or one
 //! task's transitive dependents, each marked — and the same deferred
 //! summary ([`NextItems`], [`NextItem`]), and §6's listing half beside
-//! it: [`Graph::task_list`] filters the canonical order by epic,
+//! it: [`Graph::task_list`] filters the canonical order by epic, wave,
 //! status, kind and deferred readiness and answers with annotated
 //! rows ([`TaskFilter`], [`TaskRow`]), and
 //! [`Graph::epic_list`], [`Graph::decision_list`] and
 //! [`Graph::doc_list`] list their node kinds in ascending-id order.
 //! D16's roll-up landed beside them: [`Graph::status_summary`] and
-//! [`Graph::status_summary_of_epic`] count a scope's nodes by kind
-//! and status with the non-terminal open totals and the deferred
-//! summary ([`StatusSummary`]), and the rows' `blocked_by`
+//! [`Graph::status_summary_of_epic`] count a repo, epic or wave scope's
+//! nodes by kind and status with the non-terminal open totals and the
+//! deferred summary ([`StatusSummary`]), and the rows' `blocked_by`
 //! annotation is [`Graph::blockers_of`]'s two-run list
 //! ([`Blocker`]) — the same contract the batch's rows carry. The
 //! domain's M2 query surface was complete with the listing half; the
@@ -80,10 +81,10 @@ pub use error::{DomainError, ErrorCode, ValueError};
 pub use graph::{
     BlockEnd, Blocker, BlocksEdge, Counters, DecisionCounts, DecisionDraft, DeferredSummary,
     DocDraft, EpicDraft, Graph, NextItem, NextItems, NextTask, OpenTotals, StatusCounts,
-    StatusSummary, TaskDraft, TaskFilter, TaskRow,
+    StatusSummary, TaskDraft, TaskFilter, TaskRow, WaveDraft,
 };
-pub use id::{DecisionId, DocId, EpicId, MAX_SLUG_LEN, RepoSlug, TaskId};
-pub use node::{Confidence, Decision, Doc, Epic, Repo, Task};
+pub use id::{DecisionId, DocId, EpicId, MAX_SLUG_LEN, RepoSlug, TaskId, WaveId};
+pub use node::{Confidence, Decision, Doc, Epic, Repo, Task, Wave};
 pub use reference::{Reference, ReferenceKind, References};
 pub use reward::{
     BaseCosts, KindMultipliers, PriorityMultipliers, Reward, RewardInput, RewardsConfig, Size,
@@ -166,6 +167,7 @@ mod tests {
             id: "camera:U7".parse().unwrap(),
             repo: slug("camera"),
             epic: "camera:E2".parse().unwrap(),
+            wave: None,
             kind: TaskKind::Task,
             title: "Fix the dropped frames".to_owned(),
             body: "Under low light the encoder stalls.".to_owned(),
@@ -372,7 +374,7 @@ mod tests {
         // Pins §8's field-order contract: 'd', then id, repo, epic,
         // kind with their canonical string values.
         let bytes = to_bytes(&sample_task()).unwrap();
-        let prefix = "d2:id9:camera:U74:repo6:camera4:epic9:camera:E24:kind4:task";
+        let prefix = "d2:id9:camera:U74:repo6:camera4:epic9:camera:E24:wavez4:kind4:task";
         assert!(bytes.starts_with(prefix.as_bytes()), "got {bytes:?}");
         let repo_bytes = to_bytes(&sample_repo()).unwrap();
         assert!(

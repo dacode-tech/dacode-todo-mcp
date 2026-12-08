@@ -49,12 +49,12 @@
 
 use todo_domain::{
     BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug, Reward,
-    Size, Task, TaskId, Timestamp,
+    Size, Task, TaskId, Timestamp, Wave, WaveId,
 };
-use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft};
+use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
 
 use crate::error::StoreError;
-use crate::event::{DecisionPatch, DocPatch, EpicPatch, ReflectionTrigger, TaskPatch};
+use crate::event::{DecisionPatch, DocPatch, EpicPatch, ReflectionTrigger, TaskPatch, WavePatch};
 use crate::layout::DataRoot;
 use crate::reader::RewardsTotals;
 
@@ -168,7 +168,7 @@ pub trait Store {
     /// cannot catch it — nothing on disk claims a snapshot existed.
     /// Closing it needs a persistent compaction marker, a signed-format
     /// change (a log-header field, f14's decision, moving
-    /// `event_log.v1.golden`); t13's inspector is the vantage that can
+    /// `event_log.v3.golden`); t13's inspector is the vantage that can
     /// flag the divergence. The `snapshot` module docs record both cases.
     fn compact(&mut self) -> Result<Compaction, StoreError>;
 
@@ -180,8 +180,24 @@ pub trait Store {
     /// Adds a task and appends its `task_add` line; `at` stamps the task's
     /// `created` and `updated` (§3's closure discipline applies at
     /// creation, so a draft without `verify` is rejected and nothing is
-    /// written).
+    /// written). A draft naming a wave this graph does not hold is
+    /// `unknown_id` (D32).
     fn add_task(&mut self, draft: TaskDraft, at: Timestamp) -> Result<Task, StoreError>;
+
+    /// Adds a wave and appends its `wave_add` line (D32). `at` is the
+    /// audit instant — a wave carries no timestamps (§3), so the line is
+    /// the record of when it was added.
+    fn add_wave(&mut self, draft: WaveDraft, at: Timestamp) -> Result<Wave, StoreError>;
+
+    /// Patches a wave and appends its `wave_update` line (D32); `at` is
+    /// the audit instant alone. Its status is descriptive — no closure
+    /// discipline.
+    fn update_wave(
+        &mut self,
+        id: WaveId,
+        at: Timestamp,
+        patch: WavePatch,
+    ) -> Result<Wave, StoreError>;
 
     /// Adds a decision and appends its `decision_add` line; `at` stamps
     /// both of the node's timestamps.

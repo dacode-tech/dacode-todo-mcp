@@ -3,18 +3,19 @@
 //!
 //! A [`RepoSlug`] is the immutable key of a repository; its display name
 //! and filesystem path are mutable attributes living on the `Repo` node
-//! (spec §7), never part of identity. Epics, tasks, decisions and docs
-//! get per-repo sequential integers per kind — allocated by the server,
-//! never reused, never renumbered, gaps meaningful. Allocation itself
-//! (counters, next-id) is graph logic and lives in [`crate::Graph`];
-//! this module owns the id *types*: construction, parse, format,
-//! ordering.
+//! (spec §7), never part of identity. Epics, tasks, decisions, docs and
+//! waves get per-repo sequential integers per kind — allocated by the
+//! server, never reused, never renumbered, gaps meaningful. Allocation
+//! itself (counters, next-id) is graph logic and lives in
+//! [`crate::Graph`]; this module owns the id *types*: construction,
+//! parse, format, ordering.
 //!
 //! Display/parse format is `<slug>:<prefix><n>` with the per-kind prefix
-//! of §3 — task `U`, epic `E`, decision `D`, doc `S`: `camera:U7`,
-//! `camera:D3`. Parsing accepts exactly what formatting produces, so
-//! parse→format is byte-identical on every accepted string; leading
-//! zeros are rejected because formatting never emits them.
+//! of §3 — task `U`, epic `E`, decision `D`, doc `S`, wave `W`:
+//! `camera:U7`, `camera:D3`, `camera:W2`. Parsing accepts exactly what
+//! formatting produces, so parse→format is byte-identical on every
+//! accepted string; leading zeros are rejected because formatting never
+//! emits them.
 
 use std::fmt;
 use std::str::FromStr;
@@ -93,7 +94,7 @@ impl<'de> Deserialize<'de> for RepoSlug {
     }
 }
 
-/// Builds the four typed node ids of §3. Each is an immutable
+/// Builds the five typed node ids of §3. Each is an immutable
 /// (slug, number) pair with its per-kind display prefix; ordering is
 /// slug first, then number ascending — the total order §5.2's task-id
 /// tiebreaker relies on.
@@ -208,6 +209,11 @@ node_id!(
     'S',
     "A registered-document id (`S` prefix), e.g. `camera:S1`."
 );
+node_id!(
+    WaveId,
+    'W',
+    "A wave id (`W` prefix), e.g. `camera:W2` — a repo-scoped parallel-work grouping (D32)."
+);
 
 #[cfg(test)]
 mod tests {
@@ -286,6 +292,10 @@ mod tests {
             DocId::new(slug("camera"), 1).unwrap().to_string(),
             "camera:S1"
         );
+        assert_eq!(
+            WaveId::new(slug("camera"), 2).unwrap().to_string(),
+            "camera:W2"
+        );
     }
 
     #[test]
@@ -302,6 +312,9 @@ mod tests {
         }
         for s in ["camera:S1", "ikvm-html:S9"] {
             assert_eq!(DocId::from_str(s).unwrap().to_string(), s);
+        }
+        for s in ["camera:W1", "ikvm-html:W12"] {
+            assert_eq!(WaveId::from_str(s).unwrap().to_string(), s);
         }
     }
 
@@ -347,6 +360,7 @@ mod tests {
         assert!(EpicId::new(slug("camera"), 0).is_err());
         assert!(DecisionId::new(slug("camera"), 0).is_err());
         assert!(DocId::new(slug("camera"), 0).is_err());
+        assert!(WaveId::new(slug("camera"), 0).is_err());
     }
 
     #[test]
@@ -378,6 +392,7 @@ mod tests {
         assert_eq!(EpicId::PREFIX, 'E');
         assert_eq!(DecisionId::PREFIX, 'D');
         assert_eq!(DocId::PREFIX, 'S');
+        assert_eq!(WaveId::PREFIX, 'W');
     }
 
     #[test]

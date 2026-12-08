@@ -164,8 +164,8 @@ pub enum PlanOp {
 ///
 /// Refuses up front — before anything is written, because apply is
 /// not transactional — a store whose graph holds any node (epic,
-/// task, decision or doc) **or** whose allocation counters have burned
-/// numbers: importing into a used store would corrupt the id
+/// task, decision, doc or wave) **or** whose allocation counters have
+/// burned numbers: importing into a used store would corrupt the id
 /// reproduction, because the store's allocation would continue past
 /// the numbers the plan's ids predict.
 ///
@@ -184,12 +184,14 @@ pub fn apply_plan(plan: &ImportPlan, store: &mut dyn Store) -> Result<(), ApplyE
     let held = graph.epics().count()
         + graph.tasks().count()
         + graph.decisions().count()
-        + graph.docs().count();
+        + graph.docs().count()
+        + graph.waves().count();
     if held > 0
         || counters.epic() > 0
         || counters.task() > 0
         || counters.decision() > 0
         || counters.doc() > 0
+        || counters.wave() > 0
     {
         return Err(refusal(ImportError::StoreNotEmpty {
             slug: graph.slug().to_string(),

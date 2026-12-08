@@ -1,4 +1,4 @@
-//! The snapshot suite's shared fixtures: the golden world (four distinct
+//! The snapshot suite's shared fixtures: the golden world (five distinct
 //! counters and numbers burned above the highest live id), the f5 world
 //! (a cascade-burned task counter), a test-local mirror of the snapshot
 //! document that the fault fixtures mutate through, and small helpers
@@ -17,9 +17,11 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use todo_domain::{
     BlocksEdge, Confidence, Decision, DecisionDraft, DecisionStatus, Doc, DocDraft, Epic,
-    References, Repo, Status, Task, TaskId,
+    References, Repo, Status, Task, TaskId, Wave, WaveDraft,
 };
-use todo_store::{BlocksEdgeDto, JsonlStore, Store, StoreError, TaskPatch, from_bytes, to_bytes};
+use todo_store::{
+    BlocksEdgeDto, JsonlStore, Store, StoreError, TaskPatch, WavePatch, from_bytes, to_bytes,
+};
 
 use super::timeline::{at, epic_draft, repo, short_store, task_draft, task_id};
 
@@ -59,9 +61,9 @@ pub(super) fn dir_entries(dir: &Path) -> Vec<String> {
 // The fixture worlds.
 // =================================================================
 
-/// The golden's world (Decision 12): the camera repo, **four distinct
-/// counters** — epic 3, task 4, decision 1, doc 2 — and numbers burned
-/// *above* the highest live id: the `E3` cascade takes `U3`/`U4` with it,
+/// The golden's world (Decision 12): the camera repo, **five distinct
+/// counters** — epic 3, task 4, decision 1, doc 2, wave 1 — and numbers
+/// burned *above* the highest live id: the `E3` cascade takes `U3`/`U4` with it,
 /// so the task counter (4) exceeds the highest live task (U2) and the
 /// epic counter (3) the highest live epic (E2). A counter transposition
 /// or a restore that only re-derived counters from the live nodes cannot
@@ -84,6 +86,18 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
         .add_epic(
             epic_draft("Retire the legacy capture path"),
             at("2026-09-25T08:07:00Z"),
+        )
+        .unwrap();
+
+    let w1 = store
+        .add_wave(
+            WaveDraft {
+                title: "Sensor and mux lane".to_owned(),
+                description: "A cross-epic lane.".to_owned(),
+                status: Status::Open,
+                references: References::new(),
+            },
+            at("2026-09-25T08:08:00Z"),
         )
         .unwrap();
 
@@ -114,6 +128,17 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
         .add_task(
             task_draft(&e1.id, "Bring up the sensor"),
             at("2026-09-25T09:00:00Z"),
+        )
+        .unwrap();
+    // Membership rides the task's own update event (D32).
+    store
+        .update_task(
+            u1.id.clone(),
+            at("2026-09-25T09:05:00Z"),
+            TaskPatch {
+                wave: Some(Some(w1.id.clone())),
+                ..TaskPatch::default()
+            },
         )
         .unwrap();
     let u2 = store
@@ -164,6 +189,7 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
             u3.id,
             at("2026-09-25T10:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the shim is gone".to_owned())),
                 ..TaskPatch::default()
@@ -175,6 +201,7 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
             u4.id,
             at("2026-09-25T10:05:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Wontfix),
                 ..TaskPatch::default()
             },
@@ -187,6 +214,16 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
         .unwrap();
     assert_eq!(cascade, vec![task_id(3), task_id(4)]);
 
+    store
+        .update_wave(
+            w1.id,
+            at("2026-09-25T10:15:00Z"),
+            WavePatch {
+                status: Some(Status::InWork),
+                ..WavePatch::default()
+            },
+        )
+        .unwrap();
     store
         .set_repo_path(
             "/srv/checkouts/camera".to_owned(),
@@ -203,10 +240,11 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
             counters.epic(),
             counters.task(),
             counters.decision(),
-            counters.doc()
+            counters.doc(),
+            counters.wave()
         ),
-        (3, 4, 1, 2),
-        "the golden fixture's counters must stay four distinct values"
+        (3, 4, 1, 2, 1),
+        "the golden fixture's counters are distinct per kind"
     );
     store
 }
@@ -252,6 +290,7 @@ pub(super) fn build_burned_number_store(path: &Path) -> JsonlStore {
             u2.id,
             at("2026-09-25T09:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the shim is gone".to_owned())),
                 ..TaskPatch::default()
@@ -263,6 +302,7 @@ pub(super) fn build_burned_number_store(path: &Path) -> JsonlStore {
             u3.id,
             at("2026-09-25T09:40:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Wontfix),
                 ..TaskPatch::default()
             },
@@ -308,6 +348,7 @@ pub(super) struct SnapshotMirror {
     pub(super) tasks: Vec<Task>,
     pub(super) decisions: Vec<Decision>,
     pub(super) docs: Vec<Doc>,
+    pub(super) waves: Vec<Wave>,
     pub(super) blocks: Vec<BlocksEdgeDto>,
     /// The wire shape of a relates pair — a two-element array of id
     /// strings — as a nested `Vec` rather than the document's tuple: the
@@ -317,7 +358,7 @@ pub(super) struct SnapshotMirror {
     pub(super) relates: Vec<Vec<TaskId>>,
 }
 
-/// The mirror's counters half: four named fields, the shape a
+/// The mirror's counters half: named fields, the shape a
 /// transposition cannot hide in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct CountersMirror {
@@ -325,6 +366,7 @@ pub(super) struct CountersMirror {
     pub(super) task: u64,
     pub(super) decision: u64,
     pub(super) doc: u64,
+    pub(super) wave: u64,
 }
 
 impl SnapshotMirror {

@@ -33,6 +33,7 @@ const GARBAGE_LINE: &[u8] = b"{{{ not json\n";
 /// holds more than epics.
 fn task_draft(epic: &EpicId, title: &str) -> TaskDraft {
     TaskDraft {
+        wave: None,
         epic: epic.clone(),
         kind: TaskKind::Task,
         title: title.to_owned(),

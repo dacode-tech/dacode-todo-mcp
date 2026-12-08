@@ -6,7 +6,7 @@
 //! the format the golden files pin and that t13's inspector reads. Three
 //! rules decided them:
 //!
-//! - **One kind per domain mutation, 1:1.** The seventeen graph-mutation
+//! - **One kind per domain mutation, 1:1.** The graph-mutation
 //!   variants of [`Event`] mirror [`Graph`]'s mutating API exactly. There
 //!   is no `task_reparent` kind — [`Graph::reparent_task`] is sugar over
 //!   `update_task`, and [`TaskPatch::epic`] carries it — and no
@@ -30,8 +30,8 @@
 //!
 //! Patches are DTOs, not closures. The domain's `update_*` methods take a
 //! closure over the node, which can rewrite anything, `created` included;
-//! the persisted surface cannot. [`TaskPatch`] and its three siblings
-//! omit `id` and `repo` (identity is not patchable) and `created` and
+//! the persisted surface cannot. [`TaskPatch`] and its sibling patch
+//! DTOs omit `id` and `repo` (identity is not patchable) and `created` and
 //! `updated` (node history is not rewritable — `updated` is the event's
 //! `ts`), so a log line can only change what a client meant to change.
 //! [`apply_task_patch`] and its siblings are the one place a DTO becomes
@@ -56,7 +56,7 @@
 //! clear is a replay that ends somewhere other than the session did.
 //!
 //! Over the file-size target by recorded exception (`_rust.md`, board
-//! §5/U13): the persisted schema, its patch application and its replay
+//! §5/U114): the persisted schema, its patch application and its replay
 //! are one responsibility today — a format change reads as one diff. The
 //! split, when M2's query layer shows the seam, is the replay half
 //! ([`replay_step`] + [`ReplayFault`]).
@@ -68,7 +68,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use todo_domain::{
     BlocksEdge, Confidence, Date, Decision, DecisionId, DecisionStatus, Doc, DocId, DomainError,
     Epic, EpicId, Graph, Priority, References, Repo, Reward, Size, Status, Task, TaskId, TaskKind,
-    Timestamp,
+    Timestamp, Wave, WaveId,
 };
 
 use crate::FORMAT_VERSION;
@@ -144,6 +144,14 @@ pub enum Event {
         /// The registered doc.
         doc: Doc,
     },
+    /// A wave the graph allocated: the stored node, id included (D32).
+    WaveAdd {
+        /// The audit instant. A wave carries no timestamps (§3), so
+        /// this line is the record of when it was added.
+        ts: Timestamp,
+        /// The allocated wave.
+        wave: Wave,
+    },
     /// An epic patched in place.
     EpicUpdate {
         /// The audit instant. An epic has no `updated` field (§3), so
@@ -162,6 +170,16 @@ pub enum Event {
         id: TaskId,
         /// The fields it changes.
         patch: TaskPatch,
+    },
+    /// A wave patched in place (D32).
+    WaveUpdate {
+        /// The audit instant. A wave carries no timestamps (§3), so
+        /// this line is the only record of when it changed.
+        ts: Timestamp,
+        /// The wave being patched.
+        id: WaveId,
+        /// The fields it changes.
+        patch: WavePatch,
     },
     /// A decision patched in place; the node's `updated` becomes `ts`.
     DecisionUpdate {
@@ -310,8 +328,10 @@ impl Event {
             Self::TaskAdd { .. } => "task_add",
             Self::DecisionAdd { .. } => "decision_add",
             Self::DocRegister { .. } => "doc_register",
+            Self::WaveAdd { .. } => "wave_add",
             Self::EpicUpdate { .. } => "epic_update",
             Self::TaskUpdate { .. } => "task_update",
+            Self::WaveUpdate { .. } => "wave_update",
             Self::DecisionUpdate { .. } => "decision_update",
             Self::DocUpdate { .. } => "doc_update",
             Self::DocSetPath { .. } => "doc_set_path",
@@ -350,8 +370,10 @@ impl Event {
             | Self::TaskAdd { ts, .. }
             | Self::DecisionAdd { ts, .. }
             | Self::DocRegister { ts, .. }
+            | Self::WaveAdd { ts, .. }
             | Self::EpicUpdate { ts, .. }
             | Self::TaskUpdate { ts, .. }
+            | Self::WaveUpdate { ts, .. }
             | Self::DecisionUpdate { ts, .. }
             | Self::DocUpdate { ts, .. }
             | Self::DocSetPath { ts, .. }
@@ -390,7 +412,7 @@ pub enum ReflectionTrigger {
 /// The patchable fields of a [`Task`].
 ///
 /// The wire convention is JSON Merge Patch's (RFC 7386), and it is the
-/// same on all four DTOs: an **absent** field is untouched, a **`null`**
+/// same on all five DTOs: an **absent** field is untouched, a **`null`**
 /// clears an optional one, a **value** replaces the field whole. Every
 /// `None` is therefore skipped on serialization, so an update line reads
 /// as the delta it is — §4's human-auditability requirement — and a no-op
@@ -458,6 +480,15 @@ pub struct TaskPatch {
     /// A new parent epic — a reparenting, checked like one (§5.1).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub epic: Option<EpicId>,
+    /// The task's wave membership (D32): absent leaves it untouched,
+    /// `null` clears it, a value sets it. The wave must exist in the
+    /// task's graph (`unknown_id` otherwise).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "double_option"
+    )]
+    pub wave: Option<Option<WaveId>>,
 }
 
 /// The patchable fields of an [`Epic`], under [`TaskPatch`]'s wire
@@ -473,6 +504,27 @@ pub struct EpicPatch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// A new status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<Status>,
+    /// A replacement reference set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub references: Option<References>,
+}
+
+/// The patchable fields of a [`Wave`] (D32), under [`TaskPatch`]'s wire
+/// convention. A wave has no timestamps (§3), so its audit instant is the
+/// event's `ts` alone; its status is descriptive and carries no closure
+/// discipline.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WavePatch {
+    /// A new title.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// A new description.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// A new descriptive status (D32 — no closure discipline).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<Status>,
     /// A replacement reference set.
@@ -638,6 +690,9 @@ pub fn apply_task_patch(task: &mut Task, patch: &TaskPatch) {
     if let Some(epic) = &patch.epic {
         task.epic = epic.clone();
     }
+    if let Some(wave) = &patch.wave {
+        task.wave = wave.clone();
+    }
 }
 
 /// Writes an [`EpicPatch`] onto an epic — [`apply_task_patch`]'s
@@ -654,6 +709,23 @@ pub fn apply_epic_patch(epic: &mut Epic, patch: &EpicPatch) {
     }
     if let Some(references) = &patch.references {
         epic.references = references.clone();
+    }
+}
+
+/// Writes a [`WavePatch`] onto a wave — [`apply_task_patch`]'s contract
+/// over the wave's fields.
+pub fn apply_wave_patch(wave: &mut Wave, patch: &WavePatch) {
+    if let Some(title) = &patch.title {
+        wave.title = title.clone();
+    }
+    if let Some(description) = &patch.description {
+        wave.description = description.clone();
+    }
+    if let Some(status) = patch.status {
+        wave.status = status;
+    }
+    if let Some(references) = &patch.references {
+        wave.references = references.clone();
     }
 }
 
@@ -787,8 +859,17 @@ pub fn replay_step(graph: &mut Graph, event: &Event) -> Result<(), ReplayFault> 
             expect_sequential(graph.counters().doc(), &doc.id, doc.id.number())?;
             graph.insert_doc(doc.clone()).map_err(ReplayFault::Domain)
         }
+        Event::WaveAdd { wave, .. } => {
+            expect_sequential(graph.counters().wave(), &wave.id, wave.id.number())?;
+            graph.insert_wave(wave.clone()).map_err(ReplayFault::Domain)
+        }
         // An epic carries no timestamps (§3), so `update_epic` takes no
-        // `at` and the event's `ts` is the audit record alone.
+        // `at` and the event's `ts` is the audit record alone. A wave is
+        // the same shape (D32).
+        Event::WaveUpdate { id, patch, .. } => graph
+            .update_wave(id.clone(), |wave| apply_wave_patch(wave, patch))
+            .map_err(ReplayFault::Domain)
+            .map(|_| ()),
         Event::EpicUpdate { id, patch, .. } => graph
             .update_epic(id.clone(), |epic| apply_epic_patch(epic, patch))
             .map_err(ReplayFault::Domain)

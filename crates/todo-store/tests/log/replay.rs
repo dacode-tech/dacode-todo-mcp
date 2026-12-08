@@ -105,7 +105,7 @@ fn the_golden_timeline_exercises_every_event_kind() {
 
     // The header is the versioned first line, exactly as written.
     let log_lines = lines(&bytes);
-    assert_eq!(log_lines[0], b"{\"format_version\":2}\n");
+    assert_eq!(log_lines[0], b"{\"format_version\":3}\n");
 
     let mut kinds = BTreeMap::new();
     for line in &log_lines[1..] {
@@ -165,81 +165,85 @@ fn the_scripted_timeline_matches_its_golden_log() {
 }
 
 // =================================================================
-// The v1 → v2 migration (§15: the strict superset).
+// The v2 → v3 migration (§4: the strict superset, D32).
 // =================================================================
 
 #[test]
-fn a_v1_log_replays_identically_under_the_v2_reader() {
-    // The frozen v1 golden — the pre-bump format's real timeline bytes,
+fn a_v2_log_replays_identically_under_the_v3_reader() {
+    // The frozen v2 golden — the pre-D32 format's real timeline bytes,
     // kept in the tree as the migration fixture (the golden workflow's
-    // coexistence rule). Under the v2 reader it replays to exactly the
-    // graph the same timeline builds on an inert root: the drafts carry
-    // no estimate, so the v1 lines' absent field and the v2 lines'
-    // `null` agree.
-    let v1 = fs::read(golden_path("event_log.v1")).unwrap();
+    // coexistence rule). Under the v3 reader it replays: the wave
+    // events are absent, so the wave set is empty and every task's
+    // absent `wave` field reads as `None`.
+    let v2 = fs::read(golden_path("event_log.v2")).unwrap();
     let dir = TempDir::new().unwrap();
     let path = log_path(&dir);
-    fs::write(&path, &v1).unwrap();
+    fs::write(&path, &v2).unwrap();
     let store = JsonlStore::open_log(&path).unwrap();
 
-    let inert_dir = TempDir::new().unwrap();
-    let inert_root = DataRoot::new(inert_dir.path());
-    let mut reference = inert_root.register(repo()).unwrap();
-    timeline_first_half(&mut reference);
-    timeline_second_half(&mut reference);
-    assert_eq!(store.graph(), reference.graph());
-    // The v1 lines carry no estimate field: every task reads as `None`.
+    assert_eq!(store.graph().waves().count(), 0);
+    assert_eq!(store.graph().counters().wave(), 0);
     for task in store.graph().tasks() {
-        assert_eq!(task.estimate, None);
+        assert_eq!(task.wave, None);
     }
+    // The v2 world's other facts survive replay: the estimated task,
+    // the signed decision, the moved repo.
+    let u7 = store.graph().task(&task_id(7)).unwrap();
+    assert_eq!(u7.estimate, Some(todo_domain::Size::Xl));
+    assert_eq!(store.graph().repo().name, "Camera (v2)");
+    assert_eq!(
+        store.graph().decision(&decision_id(1)).unwrap().status,
+        DecisionStatus::Signed
+    );
 
-    // The header migrated in place: same length, the v2 first line, and
+    // The header migrated in place: same length, the v3 first line, and
     // every byte after it untouched — the length-preserving rewrite
     // that keeps every snapshot `log_offset` valid.
     let migrated = fs::read(&path).unwrap();
-    assert_eq!(migrated.len(), v1.len());
-    assert_eq!(&migrated[..HEADER_LINE_LEN], b"{\"format_version\":2}\n");
-    assert_eq!(&migrated[HEADER_LINE_LEN..], &v1[HEADER_LINE_LEN..]);
-    // A second open is a plain v2 open: no migration, same graph.
+    assert_eq!(migrated.len(), v2.len());
+    assert_eq!(&migrated[..HEADER_LINE_LEN], b"{\"format_version\":3}\n");
+    assert_eq!(&migrated[HEADER_LINE_LEN..], &v2[HEADER_LINE_LEN..]);
+    // A second open is a plain v3 open: no migration, same graph.
+    let graph = store.graph().clone();
     drop(store);
     let reopened = JsonlStore::open_log(&path).unwrap();
-    assert_eq!(reopened.graph(), reference.graph());
+    assert_eq!(reopened.graph(), &graph);
 }
 
 #[test]
-fn a_v1_log_migrates_only_through_the_write_capable_open() {
-    // The lock-free read (D19) writes nothing: a v1 log read through
+fn a_v2_log_migrates_only_through_the_write_capable_open() {
+    // The lock-free read (D19) writes nothing: a v2 log read through
     // `read_repo` answers the graph and leaves the bytes exactly as
     // they were — the migration belongs to the locked open alone.
-    let v1 = fs::read(golden_path("event_log.v1")).unwrap();
+    let v2 = fs::read(golden_path("event_log.v2")).unwrap();
     let dir = TempDir::new().unwrap();
     let root = DataRoot::new(dir.path());
     let path = root.log_path(&camera_slug());
     fs::create_dir_all(root.store_dir(&camera_slug())).unwrap();
-    fs::write(&path, &v1).unwrap();
+    fs::write(&path, &v2).unwrap();
 
     let graph = root.read_repo(&camera_slug()).unwrap();
-    assert_eq!(fs::read(&path).unwrap(), v1);
-    // The read answered the v1 timeline's graph — U6 is its last task.
-    assert!(graph.task(&task_id(6)).is_some());
-    assert_eq!(graph.task(&task_id(7)), None);
+    assert_eq!(fs::read(&path).unwrap(), v2);
+    // The read answered the v2 timeline's graph — U7 is its last task.
+    assert!(graph.task(&task_id(7)).is_some());
+    assert_eq!(graph.task(&task_id(8)), None);
 }
 
 #[test]
 fn a_longer_predecessor_header_refuses_the_in_place_migration() {
     // U77's guard: the in-place rewrite is sound only while the two
-    // spellings occupy the same byte count. A hand-built longer v1
+    // spellings occupy the same byte count. A hand-built longer v2
     // header — the shape a future double-digit FORMAT_VERSION would
     // make canonical — is refused before any byte moves: a named
     // corrupt_store, nothing written, the bytes exactly as they were.
     // The alternative the guard prevents is interior damage §4.3
     // repair cannot fix: a longer first line written over the log's
     // first event byte.
-    let v1 = fs::read(golden_path("event_log.v1")).unwrap();
+    let v2 = fs::read(golden_path("event_log.v2")).unwrap();
     // One space after the colon: still probe- and strict-parseable,
     // still declaring the predecessor — one byte longer.
-    let mut longer = b"{\"format_version\": 1}\n".to_vec();
-    longer.extend_from_slice(&v1[HEADER_LINE_LEN..]);
+    let mut longer = b"{\"format_version\": 2}\n".to_vec();
+    longer.extend_from_slice(&v2[HEADER_LINE_LEN..]);
     let dir = TempDir::new().unwrap();
     let path = log_path(&dir);
     fs::write(&path, &longer).unwrap();
@@ -315,7 +319,7 @@ fn a_created_log_is_its_header_and_its_seed() {
 
     let seed = repo();
     let mut expected = Vec::new();
-    expected.extend_from_slice(br#"{"format_version":2}"#);
+    expected.extend_from_slice(br#"{"format_version":3}"#);
     expected.push(b'\n');
     expected.extend_from_slice(
         &to_bytes(&Event::RepoRegister {
@@ -369,6 +373,7 @@ fn a_rejected_write_leaves_the_graph_and_the_log_untouched() {
 
     // No verify method: `missing_verify`, and the number is not burned.
     let unverified = TaskDraft {
+        wave: None,
         verify: None,
         ..task_draft(&epic_id(1), "unverified")
     };
@@ -493,6 +498,7 @@ fn a_patch_keeps_untouched_cleared_and_replaced_apart() {
     assert_eq!(from_bytes::<TaskPatch>(b"{}").unwrap(), untouched);
 
     let clearing = TaskPatch {
+        wave: None,
         note: Some(None),
         ..TaskPatch::default()
     };
@@ -504,6 +510,7 @@ fn a_patch_keeps_untouched_cleared_and_replaced_apart() {
     assert_ne!(clearing, untouched);
 
     let replacing = TaskPatch {
+        wave: None,
         note: Some(Some("waiting on D12".to_owned())),
         ..TaskPatch::default()
     };
@@ -537,6 +544,7 @@ fn a_patch_keeps_untouched_cleared_and_replaced_apart() {
             task_id(2),
             at("2026-09-25T12:10:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Blocked),
                 note: Some(Some("waiting on the sensor".to_owned())),
                 ..TaskPatch::default()
@@ -548,6 +556,7 @@ fn a_patch_keeps_untouched_cleared_and_replaced_apart() {
             task_id(2),
             at("2026-09-25T12:20:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::InWork),
                 note: Some(None),
                 ..TaskPatch::default()

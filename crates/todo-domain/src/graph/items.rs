@@ -174,7 +174,7 @@
 use std::collections::BTreeSet;
 
 use crate::error::DomainError;
-use crate::id::{EpicId, TaskId};
+use crate::id::{EpicId, TaskId, WaveId};
 use crate::status::{Priority, Status};
 
 use super::edges::BlockEnd;
@@ -242,36 +242,49 @@ pub struct NextItem {
 impl Graph {
     /// The next actionable batch of this repository (§5.2): the first
     /// `limit` nodes of [`Graph::canonical_order`] that
-    /// [`Graph::is_actionable`] accepts, annotated, plus the deferred
-    /// summary of the whole repo scope. [`Graph::next_task`] is the
-    /// `limit = 1` case.
+    /// [`Graph::is_actionable`] accepts and that are inside the optional
+    /// `wave` scope (D32), annotated, plus the deferred summary of that
+    /// narrowed scope. [`Graph::next_task`] is the `limit = 1` case.
     ///
-    /// A total function: an empty batch is an answer, not an error, and
-    /// the summary rides it unconditionally. Selection reads graph state
-    /// alone (§8), so the same state always yields the same
-    /// [`NextItems`].
-    pub fn next_items(&self, limit: u64) -> NextItems {
-        let scope = self.canonical_order();
-        let items = self.batch(&scope, limit, true);
-        NextItems {
-            deferred: self.summarize(&scope),
-            items,
+    /// An empty batch is an answer, not an error; a wave this graph does
+    /// not hold is `unknown_id`, the only failure this method has. The
+    /// wave narrows the population and never reorders it. Selection
+    /// reads graph state alone (§8), so the same state always yields the
+    /// same [`NextItems`].
+    pub fn next_items(&self, wave: Option<&WaveId>, limit: u64) -> Result<NextItems, DomainError> {
+        if let Some(wave) = wave {
+            self.require_wave(wave)?;
         }
+        let scope = self.wave_scope(self.canonical_order(), wave);
+        Ok(NextItems {
+            deferred: self.summarize(&scope),
+            items: self.batch(&scope, limit, true),
+        })
     }
 
     /// The next actionable batch of one epic (§5.2): the first `limit`
     /// nodes of [`Graph::canonical_order_of_epic`] — the induced order —
-    /// that [`Graph::is_actionable`] accepts against the **full** graph,
-    /// annotated, plus the deferred summary of that epic's scope.
+    /// that [`Graph::is_actionable`] accepts against the **full** graph
+    /// and that are inside the optional `wave` scope (D32 — both filters
+    /// AND), annotated, plus the deferred summary of that scope.
     /// [`Graph::next_task_of_epic`] is the `limit = 1` case.
     ///
     /// The batch skips a held node and keeps walking: a cross-epic
     /// predecessor contributes no in-degree to the induced list and
-    /// still holds its successor back here. An epic this graph does not
-    /// hold is `unknown_id`, propagated from the order derivation and
-    /// the only failure this method has.
-    pub fn next_items_of_epic(&self, epic: &EpicId, limit: u64) -> Result<NextItems, DomainError> {
-        let scope = self.canonical_order_of_epic(epic)?;
+    /// still holds its successor back here. An epic or wave this graph
+    /// does not hold is `unknown_id`; those are the only failures this
+    /// method has.
+    pub fn next_items_of_epic(
+        &self,
+        epic: &EpicId,
+        wave: Option<&WaveId>,
+        limit: u64,
+    ) -> Result<NextItems, DomainError> {
+        let order = self.canonical_order_of_epic(epic)?;
+        if let Some(wave) = wave {
+            self.require_wave(wave)?;
+        }
+        let scope = self.wave_scope(order, wave);
         Ok(NextItems {
             items: self.batch(&scope, limit, true),
             deferred: self.summarize(&scope),
@@ -301,6 +314,22 @@ impl Graph {
             items: self.batch(&scope, limit, false),
             deferred: self.summarize(&scope),
         })
+    }
+
+    /// Narrows a derived list to the optional wave scope, preserving its
+    /// order — the filter never reorders (D32, §5.2). `None` is the
+    /// identity.
+    fn wave_scope(&self, order: Vec<TaskId>, wave: Option<&WaveId>) -> Vec<TaskId> {
+        match wave {
+            None => order,
+            Some(wave) => order
+                .into_iter()
+                .filter(|id| {
+                    self.task(id)
+                        .is_some_and(|task| Self::in_wave(task, Some(wave)))
+                })
+                .collect(),
+        }
     }
 
     /// The shared row walk: the first `limit` ids of the scope's derived

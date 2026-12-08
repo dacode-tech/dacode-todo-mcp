@@ -54,6 +54,7 @@ fn the_totals_sum_reward_events_across_the_registry() {
     let second_task = camera
         .add_task(
             TaskDraft {
+                wave: None,
                 estimate: Some(Size::S),
                 ..task_draft(&first.task.epic, "two")
             },
@@ -65,6 +66,7 @@ fn the_totals_sum_reward_events_across_the_registry() {
             second_task.id,
             at("2026-09-25T11:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("ran it".to_owned())),
                 ..TaskPatch::default()
@@ -155,18 +157,14 @@ fn an_empty_root_totals_zero() {
 }
 
 #[test]
-fn a_v1_log_totals_zero() {
-    // The frozen v1 golden's bytes — a pre-E13 store, no reward events
-    // — total zero under the same query: the strict superset's read
-    // side, over the totals.
-    let v1 = fs::read(crate::common::golden_path("event_log.v1")).unwrap();
+fn a_rewardless_log_totals_zero() {
+    // An inert root's store — one seed, no closures, no reward events —
+    // totals zero under the same query: the totals derive from the
+    // events, so no events is zero.
     let dir = TempDir::new().unwrap();
     let root = data_root(&dir);
     let slug = camera_slug();
     drop(root.register(repo_at("camera")).unwrap());
-    // Replace the freshly created v2 log with the v1 timeline's bytes —
-    // the same camera repo, the pre-bump format.
-    fs::write(root.log_path(&slug), &v1).unwrap();
 
     let totals = root.rewards_totals().unwrap();
     assert_eq!(totals.total, 0);

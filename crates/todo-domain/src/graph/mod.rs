@@ -17,7 +17,8 @@
 //! - **`parent` is a field, not an edge table.** §3 gives [`crate::Task`] an
 //!   `epic` and [`crate::Epic`] a `repo`, and those bytes are already pinned;
 //!   the tree is enforced over the fields — a task whose epic is not in
-//!   the graph cannot enter it, and reparenting is
+//!   the graph cannot enter it, a task's optional `wave` must name a wave
+//!   of this graph (D32's grouping field, not an edge), and reparenting is
 //!   [`Graph::reparent_task`].
 //! - **`blocks` is a DAG.** [`Graph::link_blocks`] rejects a cycle before
 //!   it lands, with a deterministic path, and the three legal
@@ -26,7 +27,8 @@
 //!   canonical direction, never traversed, never gating (§5.1).
 //! - **No orphans, ever.** [`Graph::delete_epic`] is the only deletion in
 //!   the public API: §6 has no `task_delete` verb, so a task leaves the
-//!   graph only in its epic's cascade.
+//!   graph only in its epic's cascade. Waves have no delete verb either
+//!   (D32): a wave is a grouping that outlives its members' statuses.
 //!
 //! # Judgment calls this module settles
 //!
@@ -77,7 +79,7 @@ mod summary;
 #[cfg(test)]
 mod tests;
 
-pub use drafts::{DecisionDraft, DocDraft, EpicDraft, TaskDraft};
+pub use drafts::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
 pub use edges::{BlockEnd, BlocksEdge};
 pub use items::{NextItem, NextItems};
 pub use list::TaskFilter;

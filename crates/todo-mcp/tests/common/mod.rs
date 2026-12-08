@@ -431,6 +431,7 @@ fn build_fixture(root: &DataRoot) {
     // fixed, caller-passed, distinct per task.
     let at = |n: u64| ts(&format!("2026-10-01T08:10:{n:02}Z"));
     let draft = |epic: &EpicId, title: &str, kind: TaskKind, status: Status| TaskDraft {
+        wave: None,
         epic: epic.clone(),
         kind,
         title: title.to_owned(),
@@ -459,6 +460,7 @@ fn build_fixture(root: &DataRoot) {
     let u1 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 references: u1_references,
                 priority: Some(Priority::High),
                 until: Some(Date::parse("2026-10-15").expect("a valid date")),
@@ -508,6 +510,7 @@ fn build_fixture(root: &DataRoot) {
     store
         .add_task(
             TaskDraft {
+                wave: None,
                 note: Some("waiting on the vendor".to_owned()),
                 ..draft(&bring_up.id, "Vendor fix", TaskKind::Task, Status::Blocked)
             },
@@ -517,6 +520,7 @@ fn build_fixture(root: &DataRoot) {
     let u6 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 evidence: Some("42 samples archived".to_owned()),
                 ..draft(
                     &bring_up.id,
@@ -542,6 +546,7 @@ fn build_fixture(root: &DataRoot) {
     let u8 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 note: Some("until the samples land".to_owned()),
                 ..draft(
                     &bring_up.id,
@@ -557,6 +562,7 @@ fn build_fixture(root: &DataRoot) {
     let u9 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 priority: Some(Priority::High),
                 ..draft(&runway.id, "Land the runway", TaskKind::Debt, Status::Open)
             },
@@ -566,6 +572,7 @@ fn build_fixture(root: &DataRoot) {
     let u10 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 priority: Some(Priority::Medium),
                 ..draft(
                     &runway.id,
@@ -581,6 +588,7 @@ fn build_fixture(root: &DataRoot) {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     // U11's low completes the fixture's three distinct
                     // values (D17); the rest carry none.
                     priority: (step == 11).then_some(Priority::Low),
@@ -598,6 +606,7 @@ fn build_fixture(root: &DataRoot) {
     let u20 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 note: Some("until the runway lands".to_owned()),
                 ..draft(
                     &runway.id,
@@ -612,6 +621,7 @@ fn build_fixture(root: &DataRoot) {
     let u21 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 note: Some("once the samples are archived".to_owned()),
                 ..draft(
                     &runway.id,
@@ -720,6 +730,7 @@ fn build_alpha(root: &DataRoot) {
     store
         .add_task(
             TaskDraft {
+                wave: None,
                 epic: epic.id,
                 kind: TaskKind::Task,
                 title: "Alpha task".to_owned(),

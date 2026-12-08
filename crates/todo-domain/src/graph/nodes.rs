@@ -19,7 +19,8 @@
 //! 2. **duplicate** — the id must be free;
 //! 3. **parent** — a task's `epic` must name an epic of this graph
 //!    (`unknown_id`), the `parent` edge of §5.1 enforced as a field
-//!    invariant;
+//!    invariant, and its optional `wave` must name a wave of this graph
+//!    (`unknown_id`; D32's grouping field, not an edge);
 //! 4. **closure discipline** — [`Task::validate`] / [`Decision::validate`]
 //!    (§3: `verify` at creation, `closed`⇒evidence,
 //!    `blocked`/`deferred`⇒note, decision `signed`/`superseded`⇒resolution).
@@ -33,11 +34,11 @@
 
 use crate::error::DomainError;
 use crate::graph::edges::BlockEnd;
-use crate::id::{DecisionId, DocId, EpicId, TaskId};
-use crate::node::{Decision, Doc, Epic, Repo, Task};
+use crate::id::{DecisionId, DocId, EpicId, TaskId, WaveId};
+use crate::node::{Decision, Doc, Epic, Repo, Task, Wave};
 use crate::time::Timestamp;
 
-use super::drafts::{DecisionDraft, DocDraft, EpicDraft, TaskDraft};
+use super::drafts::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
 use super::state::Graph;
 
 impl Graph {
@@ -59,6 +60,26 @@ impl Graph {
         Ok(stored)
     }
 
+    /// Allocates the next wave id, stores the wave and returns it. A
+    /// wave carries no timestamps (§3), so adding one takes none; its
+    /// status is descriptive and has no closure discipline (D32).
+    pub fn add_wave(&mut self, draft: WaveDraft) -> Result<Wave, DomainError> {
+        let Some(number) = self.counters.next_wave() else {
+            return Err(self.exhausted(WaveId::PREFIX));
+        };
+        let wave = Wave {
+            id: WaveId::from_nonzero(self.repo.slug.clone(), number),
+            repo: self.repo.slug.clone(),
+            title: draft.title,
+            description: draft.description,
+            status: draft.status,
+            references: draft.references,
+        };
+        let stored = wave.clone();
+        self.insert_wave(wave)?;
+        Ok(stored)
+    }
+
     /// Allocates the next task id, stores the task and returns it. Both
     /// timestamps are the caller-passed `at` (§8); the closure discipline
     /// applies at creation, so a draft without `verify` is
@@ -71,6 +92,7 @@ impl Graph {
             id: TaskId::from_nonzero(self.repo.slug.clone(), number),
             repo: self.repo.slug.clone(),
             epic: draft.epic,
+            wave: draft.wave,
             kind: draft.kind,
             title: draft.title,
             body: draft.body,
@@ -158,6 +180,26 @@ impl Graph {
         Ok(())
     }
 
+    /// Stores a wave whose id was allocated elsewhere — the replay path
+    /// (D32). Waves attach directly to their repo (§5.1), so there is no
+    /// parent to check; the slug scope is the whole invariant.
+    pub fn insert_wave(&mut self, wave: Wave) -> Result<(), DomainError> {
+        if !self.in_scope(&wave.repo, wave.id.repo()) {
+            return Err(DomainError::OrphanNotAllowed {
+                id: wave.id.to_string(),
+            });
+        }
+        if self.waves.contains_key(&wave.id) {
+            return Err(DomainError::Duplicate {
+                id: wave.id.to_string(),
+            });
+        }
+        let key = wave.id.clone();
+        self.counters.raise_wave(key.number());
+        self.waves.insert(key, wave);
+        Ok(())
+    }
+
     /// Stores a task whose id was allocated elsewhere — the replay path.
     /// The `parent` invariant is checked here too: a task whose `epic`
     /// names no epic of this graph cannot enter it, whatever its origin.
@@ -176,6 +218,9 @@ impl Graph {
             return Err(DomainError::UnknownId {
                 id: task.epic.to_string(),
             });
+        }
+        if let Some(wave) = &task.wave {
+            self.require_wave(wave)?;
         }
         task.validate()?;
         let key = task.id.clone();
@@ -242,6 +287,25 @@ impl Graph {
         Ok(epic)
     }
 
+    /// Patches a wave in place and returns its new state. A wave carries
+    /// no timestamps (§3), so the patch records no `updated`; identity is
+    /// not patchable. Its status is descriptive (D32).
+    pub fn update_wave(
+        &mut self,
+        id: WaveId,
+        patch: impl FnOnce(&mut Wave),
+    ) -> Result<Wave, DomainError> {
+        let Some(stored) = self.waves.get(&id) else {
+            return Err(DomainError::UnknownId { id: id.to_string() });
+        };
+        let mut wave = stored.clone();
+        patch(&mut wave);
+        wave.id = id.clone();
+        wave.repo = self.repo.slug.clone();
+        self.waves.insert(id, wave.clone());
+        Ok(wave)
+    }
+
     /// Patches a task in place, stamps `updated = at` and returns its new
     /// state — the domain side of `task_update` (§6).
     ///
@@ -270,6 +334,9 @@ impl Graph {
             return Err(DomainError::UnknownId {
                 id: task.epic.to_string(),
             });
+        }
+        if let Some(wave) = &task.wave {
+            self.require_wave(wave)?;
         }
         task.validate()?;
         self.tasks.insert(id, task.clone());
@@ -448,6 +515,7 @@ mod tests {
 
     fn task_draft(epic: EpicId) -> TaskDraft {
         TaskDraft {
+            wave: None,
             epic,
             kind: TaskKind::Task,
             title: "a task".to_owned(),

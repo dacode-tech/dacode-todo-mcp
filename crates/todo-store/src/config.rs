@@ -8,15 +8,20 @@
 //! [`RewardsConfig`] — its declaration order is the canonical order, so
 //! this crate adds only the version header around it.
 //!
-//! The document is born at [`FORMAT_VERSION`] 2 and has no predecessor
-//! spelling: a config declaring any other version is
-//! [`StoreError::VersionMismatch`] — for this document there is no v1
-//! store to be lenient with, so the probe-first ordering's leniency has
-//! nothing to accept. An **absent** file is no config — the inert root,
-//! §15's whole safety: no events, no prompts, no display section, no
-//! wire bytes that differ. A **malformed** one is
+//! Reads accept [`FORMAT_VERSION`] and the predecessor 2 as a strict
+//! superset — the rewards block is unchanged between the two, so only
+//! the header differs. A config declaring any other version is
+//! [`StoreError::VersionMismatch`]. An **absent** file is no config —
+//! the inert root, §15's whole safety: no events, no prompts, no
+//! display section, no wire bytes that differ. A **malformed** one is
 //! [`StoreError::CorruptStore`]: a config this build cannot parse is
 //! not silently an inert root, because that would hide the damage.
+//!
+//! A read never writes and never locks — the render path reads the
+//! config lock-free, exactly as the log's lock-free read does. A
+//! predecessor header migrates on the next [`DataRoot::save_config`],
+//! which rewrites the whole document at [`FORMAT_VERSION`] under the
+//! registry lock; that is the config's write-capable seam.
 //!
 //! Writes take the registry lock — the root-level writer lock, shared
 //! with the registry's writers rather than given a second lock target.
@@ -33,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use todo_domain::RewardsConfig;
 
 use crate::FORMAT_VERSION;
-use crate::codec::{VersionProbe, from_bytes, to_bytes};
+use crate::codec::{VersionProbe, from_bytes, is_readable, to_bytes};
 use crate::error::{StoreError, io_error};
 use crate::layout::DataRoot;
 use crate::snapshot::{rename_into_place, temp_path_for, write_temp};
@@ -44,9 +49,9 @@ use crate::snapshot::{rename_into_place, temp_path_for, write_temp};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ConfigDocument {
-    /// The [`FORMAT_VERSION`] this document was written with; a
-    /// different value is [`StoreError::VersionMismatch`] — this
-    /// document has no predecessor spelling (module docs).
+    /// The [`FORMAT_VERSION`] this document was written with; the
+    /// predecessor spelling is accepted on read and the header migrates
+    /// on the next save (module docs).
     pub(crate) format_version: u32,
     /// The rewards block — the domain's persisted shape, its
     /// declaration order the canonical order.
@@ -80,7 +85,7 @@ pub(crate) fn load(path: &Path) -> Result<Option<RewardsConfig>, StoreError> {
     // The probe-first ordering (§4): a foreign version is the migration
     // question even when the rest of the document is unknown here.
     let probe: VersionProbe = from_bytes(&bytes).map_err(|error| corrupt(CONTEXT_PARSE, &error))?;
-    if probe.format_version != FORMAT_VERSION {
+    if !is_readable(probe.format_version) {
         return Err(StoreError::VersionMismatch {
             found: probe.format_version,
             expected: FORMAT_VERSION,
@@ -95,8 +100,9 @@ impl DataRoot {
     /// Loads the root's rewards config: `None` when `<root>/config.json`
     /// is absent — the inert root, §15's opt-in — and the config when it
     /// is there. A malformed or foreign-versioned config is the named
-    /// error, never a silent inert root. Takes no lock and creates
-    /// nothing.
+    /// error, never a silent inert root. Reads take no lock and write
+    /// nothing; a predecessor header migrates on the next
+    /// [`DataRoot::save_config`].
     pub fn load_config(&self) -> Result<Option<RewardsConfig>, StoreError> {
         load(&self.config_path())
     }

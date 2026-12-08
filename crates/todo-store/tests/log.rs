@@ -38,4 +38,5 @@ mod log {
     mod fixtures;
     mod replay;
     mod unblock;
+    mod waves;
 }

@@ -119,6 +119,7 @@ mod serve {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     epic: epic.id,
                     kind: TaskKind::Task,
                     title: format!("A {slug} task"),
@@ -518,6 +519,7 @@ mod serve {
         let closed = store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     estimate: Some(Size::S),
                     epic: epic.id.clone(),
                     kind: TaskKind::Task,
@@ -537,6 +539,7 @@ mod serve {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     estimate: Some(Size::L),
                     epic: epic.id,
                     kind: TaskKind::Task,
@@ -585,6 +588,7 @@ mod serve {
                 closed.id,
                 ts("2026-10-02T08:30:00Z"),
                 TaskPatch {
+                    wave: None,
                     status: Some(Status::Closed),
                     evidence: Some(Some("the closure evidence".to_owned())),
                     ..TaskPatch::default()
@@ -639,6 +643,7 @@ mod serve {
         let task = sibling
             .add_task(
                 TaskDraft {
+                    wave: None,
                     epic: epic.id,
                     kind: TaskKind::Task,
                     title: "The sibling task".to_owned(),
@@ -854,6 +859,7 @@ mod serve {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     epic,
                     kind: TaskKind::Task,
                     title: "The pushed task".to_owned(),
@@ -997,6 +1003,7 @@ mod serve {
                 sibling_task,
                 ts("2026-10-02T10:00:00Z"),
                 TaskPatch {
+                    wave: None,
                     status: Some(Status::Closed),
                     evidence: Some(Some("the sibling closure evidence".to_owned())),
                     ..TaskPatch::default()

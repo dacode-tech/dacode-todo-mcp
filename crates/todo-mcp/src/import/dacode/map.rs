@@ -444,6 +444,7 @@ fn push_u_task_ops(
         let (status, evidence, note) = task_closure(item.checked, &item.markers);
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic: index.followups.clone(),
                 kind: TaskKind::Task,
                 title: clean_title(&item.title),
@@ -491,6 +492,7 @@ fn push_substep_ops(
         };
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic,
                 kind: TaskKind::Gate,
                 title: step.id.clone(),
@@ -544,6 +546,7 @@ fn push_a_task_ops(
         }
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic: index.deltas.clone(),
                 kind: TaskKind::Task,
                 title: a_title(&dossier.title),
@@ -593,6 +596,7 @@ fn push_b1a_op(
 ) -> Result<(), ImportError> {
     ops.push(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic: index.followups.clone(),
             kind: TaskKind::Task,
             title: "B1a".to_owned(),

@@ -1,5 +1,5 @@
 //! The log suite's shared fixtures: the value builders, the scripted
-//! timeline that exercises all seventeen event kinds (and that the
+//! timeline that exercises all twenty-one event kinds (and that the
 //! `event_log` golden pins), and the byte-level helpers the corruption
 //! fixtures splice with.
 //!
@@ -16,23 +16,26 @@ use todo_domain::{
     BaseCosts, BlocksEdge, Confidence, Date, DecisionDraft, DecisionId, DecisionStatus, DocDraft,
     DocId, EpicDraft, EpicId, KindMultipliers, Priority, PriorityMultipliers, Reference,
     ReferenceKind, References, Repo, RepoSlug, RewardsConfig, Size, Status, TaskDraft, TaskId,
-    TaskKind, Timestamp,
+    TaskKind, Timestamp, WaveDraft, WaveId,
 };
 use todo_store::{
     DataRoot, DecisionPatch, DocPatch, EpicPatch, JsonlStore, ReflectionTrigger, RewardsTotals,
-    Store, StoreError, TaskPatch,
+    Store, StoreError, TaskPatch, WavePatch,
 };
 
-/// The nineteen `kind` tags of §4.1's schema (v2: §15's two rewards
-/// kinds join), in the order the timeline first exercises them.
-pub(super) const EVERY_KIND: [&str; 19] = [
+/// The twenty-one `kind` tags of §4.1's schema (v3: D32's two wave
+/// kinds join v2's rewards pair), in the order the timeline first
+/// exercises them.
+pub(super) const EVERY_KIND: [&str; 21] = [
     "repo_register",
     "epic_add",
     "task_add",
     "decision_add",
     "doc_register",
+    "wave_add",
     "epic_update",
     "task_update",
+    "wave_update",
     "decision_update",
     "doc_update",
     "doc_set_path",
@@ -80,6 +83,10 @@ pub(super) fn decision_id(number: u64) -> DecisionId {
 
 pub(super) fn doc_id(number: u64) -> DocId {
     DocId::new(slug("camera"), number).unwrap()
+}
+
+pub(super) fn wave_id(number: u64) -> WaveId {
+    WaveId::new(slug("camera"), number).unwrap()
 }
 
 pub(super) fn repo() -> Repo {
@@ -160,6 +167,7 @@ fn sensor_epic_draft() -> EpicDraft {
 
 pub(super) fn task_draft(epic: &EpicId, title: &str) -> TaskDraft {
     TaskDraft {
+        wave: None,
         epic: epic.clone(),
         kind: TaskKind::Task,
         title: title.to_owned(),
@@ -177,6 +185,7 @@ pub(super) fn task_draft(epic: &EpicId, title: &str) -> TaskDraft {
 
 fn kinded_task_draft(epic: &EpicId, title: &str, kind: TaskKind) -> TaskDraft {
     TaskDraft {
+        wave: None,
         kind,
         ..task_draft(epic, title)
     }
@@ -186,11 +195,21 @@ fn kinded_task_draft(epic: &EpicId, title: &str, kind: TaskKind) -> TaskDraft {
 /// until-date, so the add line carries every optional field.
 fn sensor_task_draft(epic: &EpicId) -> TaskDraft {
     TaskDraft {
+        wave: None,
         body: "Under low light the encoder stalls.".to_owned(),
         references: hot_path_references(),
         priority: Some(Priority::High),
         until: Some(Date::parse("2026-10-01").unwrap()),
         ..task_draft(epic, "Bring up the sensor")
+    }
+}
+
+pub(super) fn wave_draft(title: &str) -> WaveDraft {
+    WaveDraft {
+        title: title.to_owned(),
+        description: "A cross-epic lane.".to_owned(),
+        status: Status::Open,
+        references: References::new(),
     }
 }
 
@@ -293,9 +312,10 @@ pub(super) fn build_timeline(root: &DataRoot) -> JsonlStore {
     store
 }
 
-/// The timeline's first half: three epics, an open decision, a
+/// The timeline's first half: three epics, a wave, an open decision, a
 /// registered doc with its audited path move, four tasks across two
-/// epics, all three `blocks` shapes and both unlinks.
+/// epics — one of them in the wave — all three `blocks` shapes and both
+/// unlinks.
 pub(super) fn timeline_first_half(store: &mut JsonlStore) {
     let e1 = store
         .add_epic(sensor_epic_draft(), at("2026-09-25T08:05:00Z"))
@@ -310,6 +330,13 @@ pub(super) fn timeline_first_half(store: &mut JsonlStore) {
     // cascade below has burned two numbers.
     store
         .add_epic(epic_draft("Encode and mux"), at("2026-09-25T08:07:00.25Z"))
+        .unwrap();
+
+    let w1 = store
+        .add_wave(
+            wave_draft("Sensor and mux lane"),
+            at("2026-09-25T08:08:00Z"),
+        )
         .unwrap();
 
     let d1 = store
@@ -349,7 +376,10 @@ pub(super) fn timeline_first_half(store: &mut JsonlStore) {
         .unwrap();
     let u2 = store
         .add_task(
-            task_draft(&e1.id, "Fix the dropped frames"),
+            TaskDraft {
+                wave: Some(w1.id.clone()),
+                ..task_draft(&e1.id, "Fix the dropped frames")
+            },
             at("2026-09-25T09:30:00Z"),
         )
         .unwrap();
@@ -436,6 +466,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             task_id(2),
             at("2026-09-25T11:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Blocked),
                 note: Some(Some("waiting on the sensor bring-up".to_owned())),
                 ..TaskPatch::default()
@@ -448,6 +479,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             task_id(2),
             at("2026-09-25T11:30:00.75Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::InWork),
                 note: Some(None),
                 ..TaskPatch::default()
@@ -459,6 +491,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             task_id(1),
             at("2026-09-25T12:00:00Z"),
             TaskPatch {
+                wave: None,
                 title: Some("Bring up the sensor and hold the line".to_owned()),
                 body: Some("Low light stalls the encoder; the gate holds the pipeline.".to_owned()),
                 kind: Some(TaskKind::Gate),
@@ -489,6 +522,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             task_id(3),
             at("2026-09-25T12:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the shim is gone".to_owned())),
                 ..TaskPatch::default()
@@ -504,6 +538,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             task_id(4),
             at("2026-09-25T12:45:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Wontfix),
                 ..TaskPatch::default()
             },
@@ -514,6 +549,18 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
     // rewarded work.
     assert_eq!(u4_closure.reward, None);
 
+    store
+        .update_wave(
+            wave_id(1),
+            at("2026-09-25T12:50:00Z"),
+            WavePatch {
+                title: Some("Sensor and mux lane (v2)".to_owned()),
+                description: Some("The v2 SoC lets both lanes run together.".to_owned()),
+                status: Some(Status::InWork),
+                references: Some(spec_references()),
+            },
+        )
+        .unwrap();
     store
         .update_epic(
             epic_id(1),
@@ -584,6 +631,18 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
         )
         .unwrap();
     assert_eq!(u5.id, task_id(5));
+    // Wave membership rides the task's own update event, not an edge
+    // event (D32): U2's was set on its add, U5's here.
+    store
+        .update_task(
+            u5.id.clone(),
+            at("2026-09-25T15:15:00Z"),
+            TaskPatch {
+                wave: Some(Some(wave_id(1))),
+                ..TaskPatch::default()
+            },
+        )
+        .unwrap();
     // A reparenting rides the patch DTO's `epic` field: there is no
     // `task_reparent` kind, because the domain method is sugar.
     store
@@ -591,6 +650,7 @@ pub(super) fn timeline_second_half(store: &mut JsonlStore) {
             u5.id,
             at("2026-09-25T15:30:00Z"),
             TaskPatch {
+                wave: None,
                 epic: Some(epic_id(1)),
                 ..TaskPatch::default()
             },
@@ -613,6 +673,7 @@ pub(super) fn timeline_rewards_phase(store: &mut JsonlStore) {
     let u7 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 estimate: Some(Size::Xl),
                 ..task_draft(&epic_id(3), "Ship the muxer profile")
             },
@@ -625,6 +686,7 @@ pub(super) fn timeline_rewards_phase(store: &mut JsonlStore) {
             u7.id.clone(),
             at("2026-09-25T17:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the muxer is profiled".to_owned())),
                 ..TaskPatch::default()

@@ -17,8 +17,8 @@ use todo_domain::RepoSlug;
 use todo_store::{BlocksEdgeDto, FORMAT_VERSION, JsonlStore, Store, StoreError};
 
 use super::fixtures::{
-    SnapshotMirror, expect_snapshot_fault, snapshot_bytes, snapshot_path, snapshotted_short_store,
-    with_unknown_field,
+    SnapshotMirror, build_golden_store, expect_snapshot_fault, snapshot_bytes, snapshot_path,
+    snapshotted_short_store, with_unknown_field,
 };
 use super::timeline::{at, epic_id, line_offsets, log_path, task_draft, task_id};
 
@@ -123,6 +123,25 @@ fn a_torn_snapshot_is_a_positioned_named_error() {
 }
 
 #[test]
+fn a_wave_counter_below_its_live_id_is_damage() {
+    // The counter-coverage check extends to the wave kind (D32): a
+    // document holding W1 while its wave counter says 0 would re-issue
+    // the number on the next allocation.
+    let dir = TempDir::new().unwrap();
+    let path = log_path(&dir);
+    let mut store = build_golden_store(&path);
+    store.snapshot().unwrap();
+    drop(store);
+    let mut mirror = SnapshotMirror::read(&path);
+    assert_eq!(mirror.waves.len(), 1, "the base document holds W1");
+    mirror.counters.wave = 0;
+    mirror.write(&path);
+
+    let error = expect_snapshot_fault(&path, "wave counter holds 0");
+    assert_eq!(error.code(), "corrupt_store");
+}
+
+#[test]
 fn a_foreign_version_is_the_migration_question() {
     let dir = TempDir::new().unwrap();
     let path = fault_base(&dir);
@@ -139,6 +158,23 @@ fn a_foreign_version_is_the_migration_question() {
         }
     );
     assert_eq!(error.code(), "version_mismatch");
+
+    // v1 is out of the two-version window too.
+    let mut old = SnapshotMirror::read(&path);
+    old.format_version = 1;
+    old.write(&path);
+    let error = JsonlStore::open_log(&path).unwrap_err();
+    assert_eq!(
+        error,
+        StoreError::VersionMismatch {
+            found: 1,
+            expected: FORMAT_VERSION
+        }
+    );
+    // Restore the base document for the ordering case below.
+    let mut base = SnapshotMirror::read(&path);
+    base.format_version = FORMAT_VERSION + 1;
+    base.write(&path);
 
     // The probe runs before the strict parse: a newer build's document
     // with fields this build has never seen is still the version report,

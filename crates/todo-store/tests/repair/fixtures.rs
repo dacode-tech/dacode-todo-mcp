@@ -161,6 +161,7 @@ pub(super) fn long_tail_graph(root: &DataRoot) -> Graph {
     store
         .add_task(
             TaskDraft {
+                wave: None,
                 body: long_body(),
                 ..task_draft(&epic.id, "Bring up the sensor")
             },

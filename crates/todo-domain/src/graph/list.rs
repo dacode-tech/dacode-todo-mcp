@@ -1,6 +1,6 @@
 //! The listing reads (spec §6): `task_list` — the canonical order
-//! behind four ANDed filters, epic, status, kind and deferred
-//! readiness, answered as D16's annotated rows — and the three thin
+//! behind its ANDed filters (epic, wave, status, kind and deferred
+//! readiness), answered as D16's annotated rows — and the three thin
 //! unfiltered listings, `epic_list`, `decision_list` and `doc_list`.
 //!
 //! **Listings only.** `task_list` answers with [`TaskRow`]s — D16's
@@ -31,7 +31,7 @@
 //! its steps keep. The row's annotation is attached after the filter
 //! and carries no field that could reorder it.
 //!
-//! The four filters AND, and each is total — a value comparison, never
+//! The filters AND, and each is total — a value comparison, never
 //! an error — so an unsatisfiable combination answers an empty list,
 //! not an error: §6.1's code list is closed and holds no code for "no
 //! matches". `ready` is deferred-scoped (judgment call (g)): it keeps
@@ -72,13 +72,13 @@
 //!   judgment call (e) enumerate this module, and the crate-root
 //!   surface paragraph names the listings as landed — t32 extended
 //!   both with `summary`.
-//! - **(b) `TaskFilter` shape.** One struct of four named `Option`
-//!   fields, with `Default` as the no-filter case: filters read by
-//!   name at the call site, which four positional `Option` arguments
-//!   do not, and a builder is more machinery than a four-field value
-//!   needs. One method takes it — the epic is one filter among four,
-//!   so the order derivation it selects happens inside the walk
-//!   instead of a second entry point.
+//! - **(b) `TaskFilter` shape.** One struct of named `Option` fields,
+//!   with `Default` as the no-filter case: filters read by name at the
+//!   call site, which positional arguments do not, and a builder is
+//!   more machinery than a named-field value needs. One method takes
+//!   it — the epic is one filter among the set — so the order
+//!   derivation it selects happens inside the walk instead of a second
+//!   entry point.
 //! - **(c) The shared naive predicates.** The three naive predicates
 //!   behind the suites' independent recomputations — previously one
 //!   private copy per suite, byte-identical between them — live once
@@ -144,14 +144,14 @@
 //!   stay bare ids: D16's signed text annotates `task_list` alone.
 
 use crate::error::DomainError;
-use crate::id::{DecisionId, DocId, EpicId, TaskId};
+use crate::id::{DecisionId, DocId, EpicId, TaskId, WaveId};
 use crate::node::Task;
 use crate::status::{Status, TaskKind};
 
 use super::state::Graph;
 use super::summary::TaskRow;
 
-/// The filters of a [`Graph::task_list`] query (§6): four optional
+/// The filters of a [`Graph::task_list`] query (§6): optional
 /// predicates, ANDed. `TaskFilter::default()` narrows nothing and lists
 /// the whole scope in canonical order.
 ///
@@ -167,6 +167,10 @@ pub struct TaskFilter {
     /// epic this graph does not hold is the query's only failure,
     /// `unknown_id`.
     pub epic: Option<EpicId>,
+    /// Scope: only tasks inside this wave (D32). `None` lists the whole
+    /// repository; when [`TaskFilter::epic`] is set too, both filters
+    /// AND. A wave this graph does not hold is `unknown_id`.
+    pub wave: Option<WaveId>,
     /// Only tasks at this status. `None` applies no status narrowing —
     /// terminal tasks list like any other, because the canonical order
     /// does not drop them and this listing re-derives nothing.
@@ -199,8 +203,8 @@ impl Graph {
     /// The filters AND and each is total; a combination that matches
     /// nothing — a contradictory one like a non-deferred `status` with
     /// `ready` included — is an empty list, not an error (§6.1's code
-    /// list is closed). The only failure is `unknown_id` for an epic
-    /// this graph does not hold, propagated from the order derivation.
+    /// list is closed). The failures are `unknown_id` for an epic or a
+    /// wave this graph does not hold.
     ///
     /// Reads graph state alone (§8), so the same state and the same
     /// filter always yield the same rows.
@@ -209,6 +213,9 @@ impl Graph {
             Some(epic) => self.canonical_order_of_epic(epic)?,
             None => self.canonical_order(),
         };
+        if let Some(wave) = &filter.wave {
+            self.require_wave(wave)?;
+        }
         Ok(order
             .into_iter()
             .filter(|id| self.matches_filter(id, filter))
@@ -260,7 +267,8 @@ impl Graph {
     /// the id rather than inventing a row.
     fn matches_filter(&self, id: &TaskId, filter: &TaskFilter) -> bool {
         self.task(id).is_some_and(|task| {
-            filter.status.is_none_or(|status| task.status == status)
+            Self::in_wave(task, filter.wave.as_ref())
+                && filter.status.is_none_or(|status| task.status == status)
                 && filter.kind.is_none_or(|kind| task.kind == kind)
                 && filter
                     .ready

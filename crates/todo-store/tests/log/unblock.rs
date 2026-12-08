@@ -13,6 +13,7 @@ use super::fixtures::{at, camera_slug, epic_draft, repo, rewards_config, task_dr
 /// A blocked draft with the note the closure discipline requires.
 fn blocked_draft(epic: &todo_domain::EpicId, title: &str) -> TaskDraft {
     TaskDraft {
+        wave: None,
         status: Status::Blocked,
         note: Some("waiting on the blocker".to_owned()),
         ..task_draft(epic, title)
@@ -22,6 +23,7 @@ fn blocked_draft(epic: &todo_domain::EpicId, title: &str) -> TaskDraft {
 /// The closure patch the sweep's trigger reads.
 fn closed_patch() -> TaskPatch {
     TaskPatch {
+        wave: None,
         status: Some(Status::Closed),
         evidence: Some(Some("done".to_owned())),
         ..TaskPatch::default()
@@ -103,6 +105,7 @@ fn an_external_hold_and_a_deferred_dependent_stay_put() {
     let deferred = store
         .add_task(
             TaskDraft {
+                wave: None,
                 status: Status::Deferred,
                 note: Some("later".to_owned()),
                 ..task_draft(&epic.id, "deferred")
@@ -336,6 +339,7 @@ fn the_sweep_follows_the_finished_endpoint_and_a_retry_heals() {
     let finished = store
         .add_task(
             TaskDraft {
+                wave: None,
                 status: Status::Closed,
                 evidence: Some("done".to_owned()),
                 ..task_draft(&epic.id, "finished before the hold")
@@ -387,6 +391,7 @@ fn the_sweep_follows_the_finished_endpoint_and_a_retry_heals() {
             finished.id.clone(),
             at("2026-09-25T09:06:00Z"),
             TaskPatch {
+                wave: None,
                 title: Some("finished before the hold, renamed".to_owned()),
                 ..TaskPatch::default()
             },

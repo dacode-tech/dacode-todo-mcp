@@ -1,6 +1,7 @@
-//! The five node kinds of spec §3: [`Repo`], [`Epic`], [`Task`],
-//! [`Decision`], [`Doc`], with exactly the §3 fields — no more, no
-//! fewer.
+//! The six node kinds spec §3 defines so far — [`Repo`], [`Epic`],
+//! [`Task`], [`Decision`], [`Doc`], [`Wave`] (the Handover is D33,
+//! outside this crate's current surface) — with exactly the §3 fields,
+//! no more, no fewer.
 //!
 //! Serde contract (§8): derives only, field order = declaration order,
 //! no renaming (the §3 field names are the wire names), collections are
@@ -19,7 +20,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{DecisionId, DocId, EpicId, RepoSlug, TaskId};
+use crate::id::{DecisionId, DocId, EpicId, RepoSlug, TaskId, WaveId};
 use crate::reference::References;
 use crate::status::{DecisionStatus, Status, TaskKind};
 use crate::time::{Date, Timestamp};
@@ -74,6 +75,12 @@ pub struct Task {
     /// [`crate::Graph`] enforces the tree invariant over it (the epic
     /// must exist in the graph; reparenting is a validated update).
     pub epic: EpicId,
+    /// The optional wave this task belongs to (D32) — at most one, a
+    /// grouping field and not an edge. [`crate::Graph`] enforces that
+    /// the wave exists in this graph and carries this repo's slug.
+    /// A v2 task event carries no field and reads as `None`.
+    #[serde(default)]
+    pub wave: Option<WaveId>,
     /// What kind of work this records.
     pub kind: TaskKind,
     /// Short human title.
@@ -241,6 +248,29 @@ pub struct Doc {
     pub updated: Timestamp,
 }
 
+/// A repo-scoped grouping for parallel work (spec §3, D32): it may
+/// group tasks from different epics and carries no timestamps — it
+/// mirrors an epic in that respect. Its status uses the six spellings
+/// but is descriptive: no `verify`/`evidence` discipline, and a wave's
+/// status never gates task actionability. A task's `wave` field is the
+/// membership; it is not an edge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Wave {
+    /// The wave id, e.g. `camera:W2`.
+    pub id: WaveId,
+    /// The repo this wave belongs to (waves attach directly to their
+    /// repo, §5.1).
+    pub repo: RepoSlug,
+    /// Short human title.
+    pub title: String,
+    /// Longer prose description.
+    pub description: String,
+    /// Lifecycle status; descriptive only (D32).
+    pub status: Status,
+    /// External references (D10), canonically sorted.
+    pub references: References,
+}
+
 /// The closure discipline's presence rule: a required string is present
 /// when it carries non-whitespace content — an empty or blank field is
 /// as missing as `None`, so `closed` with `evidence: Some("")` is still
@@ -272,6 +302,7 @@ mod tests {
             id: "camera:U7".parse().unwrap(),
             repo: slug("camera"),
             epic: "camera:E2".parse().unwrap(),
+            wave: None,
             kind: TaskKind::Task,
             title: "a task".to_owned(),
             body: String::new(),

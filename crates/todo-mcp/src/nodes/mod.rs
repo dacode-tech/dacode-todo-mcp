@@ -52,7 +52,7 @@
 //! hide which closure discipline the caller is reaching for.
 //!
 //! The update params mirror the store's patch DTOs (`event.rs`:
-//! `TaskPatch` and its three siblings) field-for-field with wire
+//! `TaskPatch` and its sibling DTOs) field-for-field with wire
 //! types, so the semantics a client sees are the semantics the log
 //! records: RFC 7386 three-state — a field absent is untouched,
 //! `null` clears an optional one, a value replaces it whole. The
@@ -392,6 +392,7 @@ fn answer_task_add(
         .transpose()
         .map_err(ToolError::from)?;
     let draft = TaskDraft {
+        wave: None,
         epic,
         kind: TaskKind::from(params.kind),
         title: params.title.clone(),
@@ -435,6 +436,7 @@ fn answer_task_update(
         .map(parse_value::<EpicId>)
         .transpose()?;
     let patch = TaskPatch {
+        wave: None,
         title: params.title.clone(),
         body: params.body.clone(),
         kind: params.kind.map(TaskKind::from),
@@ -618,11 +620,11 @@ mod tests {
     use tempfile::TempDir;
     use todo_domain::{
         BlocksEdge, Decision, DecisionDraft, DecisionId, Doc, DocDraft, DocId, Epic, Graph, Repo,
-        RepoSlug, Task, Timestamp,
+        RepoSlug, Task, Timestamp, Wave, WaveDraft,
     };
     use todo_store::{
         Compaction, DataRoot, DecisionPatch, DocPatch, ReflectionTrigger, RewardsTotals, Store,
-        StoreError, TaskClosure,
+        StoreError, TaskClosure, WavePatch,
     };
 
     use crate::CoreState;
@@ -653,6 +655,7 @@ mod tests {
 
     fn phantom_draft(epic: &EpicId) -> TaskDraft {
         TaskDraft {
+            wave: None,
             epic: epic.clone(),
             kind: TaskKind::Task,
             title: "the phantom task".to_owned(),
@@ -711,6 +714,19 @@ mod tests {
             Err(StoreError::Io {
                 detail: "append to the event log: Other".to_owned(),
             })
+        }
+
+        fn add_wave(&mut self, _draft: WaveDraft, _at: Timestamp) -> Result<Wave, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn update_wave(
+            &mut self,
+            _id: todo_domain::WaveId,
+            _at: Timestamp,
+            _patch: WavePatch,
+        ) -> Result<Wave, StoreError> {
+            unreachable!("the double only fakes one task append")
         }
 
         fn add_decision(

@@ -17,9 +17,9 @@ use std::fs;
 
 use todo_domain::{
     BlockEnd, BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug,
-    RewardInput, RewardsConfig, Size, Status, Task, TaskId, Timestamp,
+    RewardInput, RewardsConfig, Size, Status, Task, TaskId, Timestamp, Wave, WaveId,
 };
-use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft};
+use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
 
 use crate::FORMAT_VERSION;
 use crate::codec::to_bytes;
@@ -27,7 +27,8 @@ use crate::config;
 use crate::error::{StoreError, io_error};
 use crate::event::{
     BlocksEdgeDto, DecisionPatch, DocPatch, EpicPatch, Event, LogHeader, ReflectionTrigger,
-    TaskPatch, apply_decision_patch, apply_doc_patch, apply_epic_patch, apply_task_patch,
+    TaskPatch, WavePatch, apply_decision_patch, apply_doc_patch, apply_epic_patch,
+    apply_task_patch, apply_wave_patch,
 };
 use crate::layout::{DataRoot, snapshot_path_for};
 use crate::reader::RewardsTotals;
@@ -76,6 +77,7 @@ impl JsonlStore {
         let ids = self.graph.unblockable_dependents(finished);
         for id in ids {
             let patch = TaskPatch {
+                wave: None,
                 status: Some(Status::Open),
                 note: Some(None),
                 ..TaskPatch::default()
@@ -241,6 +243,29 @@ impl Store for JsonlStore {
             task: task.clone(),
         })?;
         Ok(task)
+    }
+
+    fn add_wave(&mut self, draft: WaveDraft, at: Timestamp) -> Result<Wave, StoreError> {
+        let wave = self.graph.add_wave(draft).map_err(StoreError::Domain)?;
+        self.append(&Event::WaveAdd {
+            ts: at,
+            wave: wave.clone(),
+        })?;
+        Ok(wave)
+    }
+
+    fn update_wave(
+        &mut self,
+        id: WaveId,
+        at: Timestamp,
+        patch: WavePatch,
+    ) -> Result<Wave, StoreError> {
+        let wave = self
+            .graph
+            .update_wave(id.clone(), |wave| apply_wave_patch(wave, &patch))
+            .map_err(StoreError::Domain)?;
+        self.append(&Event::WaveUpdate { ts: at, id, patch })?;
+        Ok(wave)
     }
 
     fn add_decision(

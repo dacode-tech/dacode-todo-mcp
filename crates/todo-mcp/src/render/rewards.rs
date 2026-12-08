@@ -362,6 +362,7 @@ mod tests {
             id: "fixture:U1".parse().unwrap(),
             repo: "fixture".parse().unwrap(),
             epic: "fixture:E1".parse().unwrap(),
+            wave: None,
             kind: todo_domain::TaskKind::Task,
             title: "the task".to_owned(),
             body: String::new(),

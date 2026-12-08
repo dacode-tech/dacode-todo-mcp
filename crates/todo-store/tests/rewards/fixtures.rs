@@ -41,6 +41,7 @@ pub(super) fn at(value: &str) -> Timestamp {
 /// The closure patch that closes a task with evidence.
 pub(super) fn closing_patch() -> TaskPatch {
     TaskPatch {
+        wave: None,
         status: Some(Status::Closed),
         evidence: Some(Some("42 passed, 0 failed".to_owned())),
         ..TaskPatch::default()
@@ -100,6 +101,7 @@ pub(super) fn root_with_task(root: &DataRoot) -> TaskId {
     let task = store
         .add_task(
             TaskDraft {
+                wave: None,
                 epic: epic.id.clone(),
                 ..task_draft(&epic.id, "Bring up the sensor")
             },

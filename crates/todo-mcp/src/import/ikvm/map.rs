@@ -365,6 +365,7 @@ fn push_task_ops(
         };
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic: if sorted_item.debt {
                     index.debt.clone()
                 } else {
@@ -402,6 +403,7 @@ fn push_task_ops(
         };
         ops.push(PlanOp::AddTask {
             draft: TaskDraft {
+                wave: None,
                 epic: index.blockers.clone(),
                 kind: TaskKind::Task,
                 title: blocker.title.clone(),
@@ -468,6 +470,7 @@ fn finding_op(
 ) -> Result<PlanOp, IkvmError> {
     Ok(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic,
             kind: TaskKind::Finding,
             title: format!("{source} {verb} {target}"),

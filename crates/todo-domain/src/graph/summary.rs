@@ -5,11 +5,8 @@
 //! private annotate so the contract has one home.
 //!
 //! **The roll-up and the row only.** The selection surfaces are
-//! `select`/`items`, the listing reads `list`; this module adds the
-//! aggregate D16 signed and hosts the blocked-by rule both surfaces'
-//! rows carry — `items`'s `annotate` and `list`'s row walk call
-//! [`Graph::blockers_of`] rather than restating it, so the two-run
-//! order cannot drift between the batch and the listing.
+//! `select`/`items`, the listing reads `list`, and the blocked-by rule
+//! has one home ([`Graph::blockers_of`]), called by both row walks.
 //!
 //! # The rules
 //!
@@ -36,7 +33,10 @@
 //! walks), and every decision holding any of them back: both the
 //! `decision→epic` edges and the `decision→task` edges into the
 //! epic's tasks (judgment call (d)). Docs are `0`: a doc has no epic
-//! field, so no epic scope holds one.
+//! field, so no epic scope holds one. A wave scope (D32) holds the
+//! wave's member tasks, the epics they belong to (or the explicit
+//! epic), and the decisions gating either; docs are `0`, and the waves
+//! themselves are never counted.
 //!
 //! The row is the signed payload: the task, its `blocked_by`
 //! ids, every blocker's status — and, since D17, the task's
@@ -131,7 +131,8 @@
 use std::collections::BTreeSet;
 
 use crate::error::DomainError;
-use crate::id::{DecisionId, EpicId, TaskId};
+use crate::id::{DecisionId, EpicId, TaskId, WaveId};
+use crate::node::Task;
 use crate::status::{DecisionStatus, Priority, Status};
 
 use super::edges::BlockEnd;
@@ -356,10 +357,18 @@ impl Graph {
     /// open totals and the deferred summary — the arithmetic is §6's
     /// signed text (see the module docs).
     ///
-    /// A total function: an empty graph answers all zeroes. Reads
-    /// graph state alone (§8), so the same state always yields the
-    /// same [`StatusSummary`].
-    pub fn status_summary(&self) -> StatusSummary {
+    /// A wave scope narrows the tasks to the members, counts their epics
+    /// and gates, and counts no docs; an unknown wave is `unknown_id`
+    /// (D32). Reads graph state alone (§8).
+    pub fn status_summary(&self, wave: Option<&WaveId>) -> Result<StatusSummary, DomainError> {
+        let Some(wave) = wave else {
+            return Ok(self.repo_status_summary());
+        };
+        self.require_wave(wave)?;
+        Ok(self.wave_status_summary(wave))
+    }
+
+    fn repo_status_summary(&self) -> StatusSummary {
         let order = self.canonical_order();
         let mut summary = StatusSummary::zeroed();
         for epic in self.epics() {
@@ -377,18 +386,54 @@ impl Graph {
         summary
     }
 
+    /// The wave-scope roll-up (§6, D32): members, their epics, their
+    /// gates; no docs and no wave count.
+    fn wave_status_summary(&self, wave: &WaveId) -> StatusSummary {
+        let mut summary = StatusSummary::zeroed();
+        let members = self.tasks_of_wave(wave);
+        let mut epics: BTreeSet<EpicId> = BTreeSet::new();
+        for task in &members {
+            summary.tasks.note(task.status);
+            epics.insert(task.epic.clone());
+        }
+        for epic in &epics {
+            if let Some(node) = self.epic(epic) {
+                summary.epics.note(node.status);
+            }
+        }
+        for id in self.gating_decisions_of_scope(&epics, &members) {
+            if let Some(decision) = self.decision(&id) {
+                summary.decisions.note(decision.status);
+            }
+        }
+        let order: Vec<TaskId> = members.iter().map(|task| task.id.clone()).collect();
+        summary.deferred = self.deferred_of(&order);
+        summary.open = summary.open_totals();
+        summary
+    }
+
     /// The roll-up of one epic's scope (§6's `status_summary` with an
     /// epic, D16): the epic itself counted once at its own status, its
     /// tasks — the induced order's set, the same list
     /// [`Graph::next_task_of_epic`] walks — and every decision gating
     /// the epic or one of its tasks (judgment call (d)); docs are `0`.
     ///
-    /// An epic this graph does not hold is `unknown_id`, propagated
-    /// from the order derivation and the only failure this method
-    /// has. Reads graph state alone (§8), so the same state always
-    /// yields the same [`StatusSummary`].
-    pub fn status_summary_of_epic(&self, epic: &EpicId) -> Result<StatusSummary, DomainError> {
+    /// A wave scope (D32) narrows the tasks to its members within the
+    /// epic; the epic is counted once. An unknown epic or wave is
+    /// `unknown_id`. Reads graph state alone (§8).
+    pub fn status_summary_of_epic(
+        &self,
+        epic: &EpicId,
+        wave: Option<&WaveId>,
+    ) -> Result<StatusSummary, DomainError> {
         let order = self.canonical_order_of_epic(epic)?;
+        if let Some(wave) = wave {
+            self.require_wave(wave)?;
+        }
+        let order: Vec<TaskId> = order
+            .into_iter()
+            .filter(|id| self.task(id).is_some_and(|task| Self::in_wave(task, wave)))
+            .collect();
         let mut summary = StatusSummary::zeroed();
         // The None arm is unreachable: the derivation above already
         // rejected an epic this graph does not hold.
@@ -496,6 +541,33 @@ impl Graph {
         }
         for id in tasks {
             for end in self.blocked_by(&BlockEnd::Task(id.clone())) {
+                if let BlockEnd::Decision(id) = end {
+                    gating.insert(id);
+                }
+            }
+        }
+        gating
+    }
+
+    /// The decisions gating a wave scope: every decision with an edge
+    /// into one of the members' epics or into a member task, deduplicated
+    /// — the same membership rule the epic scope uses, unioned over the
+    /// member epics (D32).
+    fn gating_decisions_of_scope(
+        &self,
+        epics: &BTreeSet<EpicId>,
+        tasks: &[&Task],
+    ) -> BTreeSet<DecisionId> {
+        let mut gating = BTreeSet::new();
+        for epic in epics {
+            for end in self.blocked_by(&BlockEnd::Epic(epic.clone())) {
+                if let BlockEnd::Decision(id) = end {
+                    gating.insert(id);
+                }
+            }
+        }
+        for task in tasks {
+            for end in self.blocked_by(&BlockEnd::Task(task.id.clone())) {
                 if let BlockEnd::Decision(id) = end {
                     gating.insert(id);
                 }

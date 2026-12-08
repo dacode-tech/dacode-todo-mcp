@@ -114,7 +114,7 @@ fn save_is_canonical_and_byte_stable() {
     assert!(text.ends_with("}\n"), "the document ends in }} plus one LF");
     assert!(!text.ends_with("\n\n"));
     assert!(
-        text.starts_with("{\"format_version\":2,\"rewards\":{\"enabled\":true,"),
+        text.starts_with("{\"format_version\":3,\"rewards\":{\"enabled\":true,"),
         "{text}"
     );
 }
@@ -166,10 +166,9 @@ fn config_faults_are_named_errors() {
     }
 
     // A foreign version is the migration question — in either
-    // direction: this document is born at v2 and has no predecessor
-    // spelling, so a v1 declaration is as much a version this build
-    // does not read as a v3 one.
-    for version in [1u32, 3] {
+    // direction. v2 is the readable predecessor; v1 is out of the
+    // two-version window and v4 is a newer build's.
+    for version in [1u32, 4] {
         let error = faulty(format!("{{\"format_version\":{version},\"rewards\":{{}}}}").as_bytes());
         assert_eq!(
             error,
@@ -186,6 +185,39 @@ fn config_faults_are_named_errors() {
     // can only be damage.
     let error = faulty(br#"{"format_version":2,"rewards":{"enabled":true},"surprise":true}"#);
     assert_eq!(error.code(), "corrupt_store");
+}
+
+#[test]
+fn a_v2_config_reads_without_writing_and_saves_as_v3() {
+    // The frozen v2 golden's bytes: the pre-D32 config, same rewards
+    // block, header 2. A read accepts it without writing — even while
+    // the registry lock is held, because the read takes no lock — and
+    // the next save rewrites the document at the current version.
+    let v2 = fs::read(crate::common::golden_path("config.v2")).unwrap();
+    let dir = TempDir::new().unwrap();
+    let root = data_root(&dir);
+    fs::write(root.config_path(), &v2).unwrap();
+
+    let registry_lock = root.lock_registry().unwrap();
+    assert_eq!(root.load_config().unwrap(), Some(rewards_config()));
+    drop(registry_lock);
+    assert_eq!(
+        fs::read(root.config_path()).unwrap(),
+        v2,
+        "a predecessor read leaves the bytes untouched"
+    );
+
+    // The write-capable seam is save_config: it holds the registry lock
+    // and writes the whole document at FORMAT_VERSION.
+    root.save_config(&rewards_config()).unwrap();
+    let saved = fs::read(root.config_path()).unwrap();
+    assert!(
+        saved.starts_with(b"{\"format_version\":3,"),
+        "{}",
+        String::from_utf8_lossy(&saved)
+    );
+    assert_eq!(root.load_config().unwrap(), Some(rewards_config()));
+    assert_eq!(fs::read(root.config_path()).unwrap(), saved);
 }
 
 #[test]
@@ -250,6 +282,7 @@ fn a_config_saved_after_the_open_takes_effect_on_the_next_closure() {
             task.clone(),
             at("2026-09-25T10:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Open),
                 ..TaskPatch::default()
             },

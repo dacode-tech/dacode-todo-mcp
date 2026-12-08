@@ -216,7 +216,7 @@ fn summary_arithmetic_against_a_hand_built_graph() {
         "U8's target is open"
     );
 
-    let summary = graph.status_summary();
+    let summary = graph.status_summary(None).unwrap();
     assert_eq!(
         summary.epics,
         StatusCounts {
@@ -301,7 +301,7 @@ fn summary_open_totals_are_the_non_terminal_sums() {
     // tasks, one open decision — against totals a terminal-counting
     // implementation answers differently (two, four, two).
     let graph = arithmetic_graph();
-    let summary = graph.status_summary();
+    let summary = graph.status_summary(None).unwrap();
     assert_eq!(summary.open.epics, 4, "the non-terminal epics");
     assert_eq!(summary.open.tasks, 8, "the non-terminal tasks");
     assert_eq!(summary.open.decisions, 1, "the open decisions");
@@ -356,7 +356,7 @@ fn summary_deferred_split_with_an_until_target_boundary() {
         "an open predecessor holds"
     );
 
-    let summary = graph.status_summary();
+    let summary = graph.status_summary(None).unwrap();
     assert_eq!(summary.deferred, DeferredSummary { total: 4, ready: 2 });
 
     // Signing the epic's gate moves exactly U4 — the boundary the
@@ -369,7 +369,7 @@ fn summary_deferred_split_with_an_until_target_boundary() {
         .unwrap();
     assert!(graph.is_until_satisfied(&task_id(4)));
     assert_eq!(
-        graph.status_summary().deferred,
+        graph.status_summary(None).unwrap().deferred,
         DeferredSummary { total: 4, ready: 3 }
     );
 }
@@ -381,11 +381,14 @@ fn summary_deferred_agrees_with_the_selection_tools() {
     // scope, repo and epic — on the boundary graph and over the seeded
     // graphs.
     let graph = boundary_graph();
-    assert_eq!(graph.status_summary().deferred, graph.next_task().deferred);
+    assert_eq!(
+        graph.status_summary(None).unwrap().deferred,
+        graph.next_task(None).unwrap().deferred
+    );
     for epic in [epic_id(1), epic_id(2)] {
         assert_eq!(
-            graph.status_summary_of_epic(&epic).unwrap().deferred,
-            graph.next_task_of_epic(&epic).unwrap().deferred,
+            graph.status_summary_of_epic(&epic, None).unwrap().deferred,
+            graph.next_task_of_epic(&epic, None).unwrap().deferred,
             "scope {epic}"
         );
     }
@@ -393,8 +396,8 @@ fn summary_deferred_agrees_with_the_selection_tools() {
     for seed in GRAPH_SEEDS {
         let (_log, graph) = run_sequence(seed, SUMMARY_STEPS);
         assert_eq!(
-            graph.status_summary().deferred,
-            graph.next_task().deferred,
+            graph.status_summary(None).unwrap().deferred,
+            graph.next_task(None).unwrap().deferred,
             "seed {seed}: repo scope"
         );
         for epic in graph
@@ -403,8 +406,8 @@ fn summary_deferred_agrees_with_the_selection_tools() {
             .collect::<Vec<_>>()
         {
             assert_eq!(
-                graph.status_summary_of_epic(&epic).unwrap().deferred,
-                graph.next_task_of_epic(&epic).unwrap().deferred,
+                graph.status_summary_of_epic(&epic, None).unwrap().deferred,
+                graph.next_task_of_epic(&epic, None).unwrap().deferred,
                 "seed {seed}: scope {epic}"
             );
         }
@@ -445,7 +448,7 @@ fn summary_epic_scope_membership() {
 
     // E1's scope: the epic at its own status, its tasks, D1 and D2 —
     // D1 once although it gates both the epic and U2 — and no docs.
-    let e1 = graph.status_summary_of_epic(&epic_id(1)).unwrap();
+    let e1 = graph.status_summary_of_epic(&epic_id(1), None).unwrap();
     assert_eq!(
         e1,
         StatusSummary {
@@ -477,7 +480,7 @@ fn summary_epic_scope_membership() {
     // E1's scope — pinned by the counts above (open: 1, not 2) and by
     // the contrast with the repo scope, which holds all three
     // decisions and the doc.
-    let repo = graph.status_summary();
+    let repo = graph.status_summary(None).unwrap();
     assert_eq!(
         repo.decisions,
         DecisionCounts {
@@ -489,7 +492,7 @@ fn summary_epic_scope_membership() {
     assert_eq!(repo.docs, 1);
 
     // E2's scope: the open epic, its open task, and D3.
-    let e2 = graph.status_summary_of_epic(&epic_id(2)).unwrap();
+    let e2 = graph.status_summary_of_epic(&epic_id(2), None).unwrap();
     assert_eq!(
         e2,
         StatusSummary {
@@ -522,7 +525,7 @@ fn summary_unknown_epic_is_unknown_id() {
     graph.insert_task(task_node(1, 1, Status::Open)).unwrap();
     let before = digest(&graph);
 
-    let result = graph.status_summary_of_epic(&epic_id(9));
+    let result = graph.status_summary_of_epic(&epic_id(9), None);
     assert_eq!(outcome(&result), "unknown_id");
     assert_eq!(
         result,
@@ -534,7 +537,7 @@ fn summary_unknown_epic_is_unknown_id() {
     // A rejected read touches nothing, and the repo-scoped answer on
     // the same graph is unaffected.
     assert_eq!(digest(&graph), before, "a rejected read touched state");
-    assert_eq!(graph.status_summary().tasks.open, 1);
+    assert_eq!(graph.status_summary(None).unwrap().tasks.open, 1);
 }
 
 // ---------------------------------------------------------------------
@@ -624,7 +627,7 @@ fn summary_is_deterministic() {
         },
         deferred: DeferredSummary { total: 2, ready: 1 },
     };
-    assert_eq!(graph.status_summary(), repo);
+    assert_eq!(graph.status_summary(None).unwrap(), repo);
     let e1 = StatusSummary {
         epics: StatusCounts {
             open: 1,
@@ -645,7 +648,7 @@ fn summary_is_deterministic() {
         },
         deferred: DeferredSummary { total: 1, ready: 1 },
     };
-    assert_eq!(graph.status_summary_of_epic(&epic_id(1)).unwrap(), e1);
+    assert_eq!(graph.status_summary_of_epic(&epic_id(1), None).unwrap(), e1);
     let e2 = StatusSummary {
         epics: StatusCounts {
             open: 1,
@@ -670,7 +673,7 @@ fn summary_is_deterministic() {
         },
         deferred: DeferredSummary { total: 1, ready: 0 },
     };
-    assert_eq!(graph.status_summary_of_epic(&epic_id(2)).unwrap(), e2);
+    assert_eq!(graph.status_summary_of_epic(&epic_id(2), None).unwrap(), e2);
     let e3 = StatusSummary {
         epics: StatusCounts {
             open: 1,
@@ -690,14 +693,14 @@ fn summary_is_deterministic() {
         },
         deferred: DeferredSummary { total: 0, ready: 0 },
     };
-    assert_eq!(graph.status_summary_of_epic(&epic_id(3)).unwrap(), e3);
+    assert_eq!(graph.status_summary_of_epic(&epic_id(3), None).unwrap(), e3);
 
     // Twice-run identity on unchanged state (§8).
-    assert_eq!(graph.status_summary(), repo);
+    assert_eq!(graph.status_summary(None).unwrap(), repo);
     for e in 1..=3 {
         assert_eq!(
-            graph.status_summary_of_epic(&epic_id(e)).unwrap(),
-            graph.status_summary_of_epic(&epic_id(e)).unwrap()
+            graph.status_summary_of_epic(&epic_id(e), None).unwrap(),
+            graph.status_summary_of_epic(&epic_id(e), None).unwrap()
         );
     }
 
@@ -717,14 +720,14 @@ fn summary_is_deterministic() {
             "seed {seed} built a different state"
         );
         assert_eq!(
-            rebuilt.status_summary(),
+            rebuilt.status_summary(None).unwrap(),
             repo,
             "seed {seed} summarized differently"
         );
         for (index, expected) in [&e1, &e2, &e3].iter().enumerate() {
             assert_eq!(
                 rebuilt
-                    .status_summary_of_epic(&epic_id(index as u64 + 1))
+                    .status_summary_of_epic(&epic_id(index as u64 + 1), None)
                     .unwrap(),
                 **expected,
                 "seed {seed}: scope E{}",
@@ -747,7 +750,7 @@ fn summary_seeded_graphs_agree_with_an_independent_recomputation() {
         // Repo scope: the whole summary, and the default listing's
         // rows.
         assert_eq!(
-            graph.status_summary(),
+            graph.status_summary(None).unwrap(),
             naive_summary(&graph, None),
             "seed {seed}: repo summary"
         );
@@ -762,7 +765,7 @@ fn summary_seeded_graphs_agree_with_an_independent_recomputation() {
             .collect::<Vec<_>>()
         {
             assert_eq!(
-                graph.status_summary_of_epic(&epic).unwrap(),
+                graph.status_summary_of_epic(&epic, None).unwrap(),
                 naive_summary(&graph, Some(&epic)),
                 "seed {seed}: scope {epic} summary"
             );
@@ -781,8 +784,8 @@ fn summary_seeded_graphs_agree_with_an_independent_recomputation() {
         // The same seed replayed gives the same summaries.
         let (_again, replayed) = run_sequence(seed, SUMMARY_STEPS);
         assert_eq!(
-            replayed.status_summary(),
-            graph.status_summary(),
+            replayed.status_summary(None).unwrap(),
+            graph.status_summary(None).unwrap(),
             "seed {seed} diverged on replay"
         );
     }
@@ -1248,7 +1251,7 @@ fn summary_gating_decisions_of_epic_pins_the_gate_set() {
     );
     // Agreement with the roll-up over the same graph: E1's scope
     // counts exactly D1, D2 and D3, all open.
-    let summary = graph.status_summary_of_epic(&epic_id(1)).unwrap();
+    let summary = graph.status_summary_of_epic(&epic_id(1), None).unwrap();
     assert_eq!(
         summary.decisions,
         DecisionCounts {

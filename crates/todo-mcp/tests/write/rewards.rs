@@ -178,6 +178,7 @@ fn rewards_root(config: Option<&RewardsConfig>) -> TempDir {
         store
             .add_task(
                 todo_domain::TaskDraft {
+                    wave: None,
                     epic: epic.clone(),
                     kind: TaskKind::Task,
                     title: title.to_string(),

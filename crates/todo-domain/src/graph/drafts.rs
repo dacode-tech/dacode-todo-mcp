@@ -8,7 +8,7 @@
 //! No serde derive here: the wire shape of a tool call is the server's
 //! business (§6, M3), and the persisted shape is the store's (§4.1).
 
-use crate::id::EpicId;
+use crate::id::{EpicId, WaveId};
 use crate::node::Confidence;
 use crate::reference::References;
 use crate::reward::Size;
@@ -38,6 +38,9 @@ pub struct TaskDraft {
     /// The parent epic — the `parent` edge of §5.1, which must name an
     /// epic of this graph (`unknown_id` otherwise).
     pub epic: EpicId,
+    /// The optional wave this task belongs to (D32); the wave must exist
+    /// in this graph and carry this repo's slug (`unknown_id` otherwise).
+    pub wave: Option<WaveId>,
     /// What kind of work this records.
     pub kind: TaskKind,
     /// Short human title.
@@ -64,6 +67,21 @@ pub struct TaskDraft {
     /// creation and not patchable afterwards — the honesty anchor
     /// needs the guess frozen before the work starts.
     pub estimate: Option<Size>,
+}
+
+/// The fields a `wave_add` supplies (§6, D32): everything [`crate::Wave`]
+/// holds except the identity the graph allocates. A wave carries no
+/// timestamps (§3), so adding one takes none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WaveDraft {
+    /// Short human title.
+    pub title: String,
+    /// Longer prose description.
+    pub description: String,
+    /// Descriptive lifecycle status (D32 — no closure discipline).
+    pub status: Status,
+    /// External references (D10).
+    pub references: References,
 }
 
 /// The fields a `decision_add` supplies (§6, D10): everything a

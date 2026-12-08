@@ -75,7 +75,7 @@ const CONTEXT_REOPEN_LOG: &str = "reopen the event log after compaction";
 /// The io-fault context of the pre-compaction read: the old log's bytes
 /// are what the event count and the covered region are measured over.
 const CONTEXT_READ_LOG: &str = "read the event log for compaction";
-/// The io-fault contexts of the in-place header migration (§15): a v1
+/// The io-fault contexts of the in-place header migration (§4): a v2
 /// log opened for writing has its header rewritten before any append.
 const CONTEXT_MIGRATE_OPEN: &str = "rewrite the event log's header";
 const CONTEXT_MIGRATE_FLUSH: &str = "flush the event log's header to disk";
@@ -258,10 +258,10 @@ impl JsonlStore {
         file.read_to_end(&mut bytes)
             .map_err(|error| io_error("read the event log", &error))?;
         let (graph, declared_version) = replay(path, &bytes)?;
-        // §15's in-place header migration: a v1 log opened for writing
-        // becomes a v2 log before any v2 event can follow the v1 header
-        // — the version gate is what protects an older binary from
-        // estimate-bearing lines, so the header moves first. The write
+        // §4's in-place header migration: a v2 log opened for writing
+        // becomes a v3 log before any v3 event can follow the v2 header
+        // — the version gate is what protects an older binary from the
+        // wave-bearing lines, so the header moves first. The write
         // is length-preserving (both spellings are
         // `{"format_version":N}\n`), so no other byte, no snapshot
         // `log_offset` and no line offset moves with it; a torn write
@@ -368,8 +368,8 @@ impl JsonlStore {
     }
 }
 
-/// Rewrites a predecessor log's header line in place (§4, §15): the v1
-/// and v2 spellings are both `{"format_version":N}\n` — the same byte
+/// Rewrites a predecessor log's header line in place (§4): the v2 and
+/// v3 spellings are both `{"format_version":N}\n` — the same byte
 /// length — so the write moves no other byte, and every snapshot
 /// `log_offset` and every line offset stays valid. The write-mode handle
 /// starts at offset 0 (no `O_APPEND`), writes the one line, and syncs;

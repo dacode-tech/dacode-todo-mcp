@@ -120,7 +120,7 @@ fn replay_from_snapshot(
 /// [`StoreError::VersionMismatch`] even when it carries fields this
 /// build has never seen: that is a migration question (§4), not
 /// corruption. The predecessor version is the one other accepted
-/// reading (§15's strict superset — a v1 log replays identically, and
+/// reading (§4's strict superset — a v2 log replays identically, and
 /// the write-capable open migrates its header in place); anything older
 /// is a version this build never wrote and reports as the mismatch. The
 /// strict [`LogHeader`] parse then rejects an unknown field at any

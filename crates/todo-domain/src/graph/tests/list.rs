@@ -1,4 +1,4 @@
-//! The listing tests (spec §5.2/§6, §10): the four filters and their
+//! The listing tests (spec §5.2/§6, §10): the filters and their
 //! AND, the canonical order of every answer, the deferred-scoped
 //! `ready` reading, the epic filter's induced order, totality — empty
 //! answers and the one `unknown_id` — the three thin listings'
@@ -534,7 +534,7 @@ fn list_a_deferred_task_behind_a_decision_gate_is_not_ready() {
 
     // Both deferred, neither ready, and the listing agrees with the
     // summary under the gates (D8).
-    let next = graph.next_task();
+    let next = graph.next_task(None).unwrap();
     assert_eq!(next.deferred, DeferredSummary { total: 2, ready: 0 });
     assert_counts(&graph, None, &next.deferred, "both gates open");
     assert_eq!(
@@ -578,7 +578,7 @@ fn list_a_deferred_task_behind_a_decision_gate_is_not_ready() {
         .unwrap();
     assert!(graph.is_until_satisfied(&task_id(1)));
     assert!(!graph.is_until_satisfied(&task_id(2)));
-    let next = graph.next_task();
+    let next = graph.next_task(None).unwrap();
     assert_eq!(next.deferred, DeferredSummary { total: 2, ready: 1 });
     assert_counts(&graph, None, &next.deferred, "the epic gate signed");
     assert_eq!(
@@ -611,7 +611,7 @@ fn list_a_deferred_task_behind_a_decision_gate_is_not_ready() {
         })
         .unwrap();
     assert!(graph.is_until_satisfied(&task_id(2)));
-    let next = graph.next_task();
+    let next = graph.next_task(None).unwrap();
     assert_eq!(next.deferred, DeferredSummary { total: 2, ready: 2 });
     assert_counts(&graph, None, &next.deferred, "both gates signed");
     assert_eq!(
@@ -756,9 +756,10 @@ fn list_filters_and_and_over_narrow_combinations_stay_values() {
         [2u64, 1, 3, 4, 6, 5, 7].map(task_id).to_vec()
     );
 
-    // The four filters narrowing to a known non-empty subset.
+    // The filters narrowing to a known non-empty subset.
     let narrow = TaskFilter {
         epic: Some(epic_id(1)),
+        wave: None,
         status: Some(Status::Deferred),
         kind: Some(TaskKind::Gate),
         ready: Some(true),
@@ -986,15 +987,15 @@ fn list_the_deferred_counts_equal_the_summary() {
 
     // The repo scope's summary, spelled out — the suite must know what
     // the state means, not only that two surfaces agree.
-    let next = graph.next_task();
+    let next = graph.next_task(None).unwrap();
     assert_eq!(next.deferred, DeferredSummary { total: 3, ready: 1 });
     assert_counts(&graph, None, &next.deferred, "repo");
 
     // Each epic scope.
-    let e1 = graph.next_task_of_epic(&epic_id(1)).unwrap();
+    let e1 = graph.next_task_of_epic(&epic_id(1), None).unwrap();
     assert_eq!(e1.deferred, DeferredSummary { total: 2, ready: 1 });
     assert_counts(&graph, Some(&epic_id(1)), &e1.deferred, "E1");
-    let e2 = graph.next_task_of_epic(&epic_id(2)).unwrap();
+    let e2 = graph.next_task_of_epic(&epic_id(2), None).unwrap();
     assert_eq!(e2.deferred, DeferredSummary { total: 1, ready: 0 });
     assert_counts(&graph, Some(&epic_id(2)), &e2.deferred, "E2");
 }
@@ -1476,8 +1477,8 @@ fn check_scope(graph: &Graph, epic: Option<&EpicId>, seed: u64) {
         );
     }
     let summary = match epic {
-        None => graph.next_task().deferred,
-        Some(id) => graph.next_task_of_epic(id).unwrap().deferred,
+        None => graph.next_task(None).unwrap().deferred,
+        Some(id) => graph.next_task_of_epic(id, None).unwrap().deferred,
     };
     assert_counts(graph, epic, &summary, &format!("seed {seed}: {label}"));
 }

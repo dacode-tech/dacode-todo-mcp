@@ -106,6 +106,7 @@ pub(super) fn epic_draft(title: &str) -> EpicDraft {
 
 pub(super) fn task_draft(epic: &EpicId, title: &str) -> TaskDraft {
     TaskDraft {
+        wave: None,
         epic: epic.clone(),
         kind: TaskKind::Task,
         title: title.to_owned(),
@@ -192,6 +193,7 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
     let u3 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 kind: TaskKind::Debt,
                 ..task_draft(&e2.id, "Delete the v4l shim")
             },
@@ -233,6 +235,7 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
             u3.id,
             at("2026-09-25T12:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the shim is gone".to_owned())),
                 ..TaskPatch::default()
@@ -244,6 +247,7 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
             u1.id,
             at("2026-09-25T12:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("42 passed, 0 failed".to_owned())),
                 ..TaskPatch::default()
@@ -311,6 +315,7 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
     let u3 = store
         .add_task(
             TaskDraft {
+                wave: None,
                 kind: TaskKind::Debt,
                 ..task_draft(&e2.id, "Delete the v4l shim")
             },
@@ -343,6 +348,7 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
             u3.id,
             at("2026-09-25T12:00:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("the shim is gone".to_owned())),
                 ..TaskPatch::default()
@@ -363,6 +369,7 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
             u1.id,
             at("2026-09-25T12:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("42 passed, 0 failed".to_owned())),
                 ..TaskPatch::default()
@@ -431,6 +438,7 @@ fn golden_task_draft(epic: &EpicId) -> TaskDraft {
         .insert(reference(ReferenceKind::Doc, "camera:S1#5.2", None))
         .unwrap();
     TaskDraft {
+        wave: None,
         body: "Under low light the encoder stalls.".to_owned(),
         references,
         priority: Some(Priority::High),

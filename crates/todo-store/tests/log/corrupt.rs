@@ -95,34 +95,51 @@ fn header_faults_are_named_errors() {
 
     // A newer format version is a migration question (§4), not
     // corruption, and is reported before anything is replayed.
-    let mut newer = br#"{"format_version":3}"#.to_vec();
+    let mut newer = br#"{"format_version":4}"#.to_vec();
     newer.push(b'\n');
     for line in &log_lines[1..] {
         newer.extend_from_slice(line);
     }
-    let fixture = write_fixture(&dir, "version-3.jsonl", &newer);
+    let fixture = write_fixture(&dir, "version-4.jsonl", &newer);
     let error = JsonlStore::open_log(&fixture).unwrap_err();
     assert_eq!(
         error,
         StoreError::VersionMismatch {
-            found: 3,
+            found: 4,
             expected: FORMAT_VERSION
         }
     );
     assert_eq!(error.code(), "version_mismatch");
-    assert!(error.to_string().contains("version 3"), "{error}");
+    assert!(error.to_string().contains("version 4"), "{error}");
 
     // The predecessor (§15's strict superset) is the one other accepted
     // reading: it opens, replays, and migrates its header in place —
     // the migration suite's own test pins that; here the pin is that
     // the header alone is not a fault.
-    let mut predecessor = br#"{"format_version":1}"#.to_vec();
+    let mut predecessor = br#"{"format_version":2}"#.to_vec();
     predecessor.push(b'\n');
     for line in &log_lines[1..] {
         predecessor.extend_from_slice(line);
     }
-    let fixture = write_fixture(&dir, "version-1.jsonl", &predecessor);
+    let fixture = write_fixture(&dir, "version-2.jsonl", &predecessor);
     assert!(JsonlStore::open_log(&fixture).is_ok());
+
+    // v1 is out of the two-version window: an older header is the
+    // migration question, not a readable predecessor.
+    let mut too_old = br#"{"format_version":1}"#.to_vec();
+    too_old.push(b'\n');
+    for line in &log_lines[1..] {
+        too_old.extend_from_slice(line);
+    }
+    let fixture = write_fixture(&dir, "version-1.jsonl", &too_old);
+    let error = JsonlStore::open_log(&fixture).unwrap_err();
+    assert_eq!(
+        error,
+        StoreError::VersionMismatch {
+            found: 1,
+            expected: FORMAT_VERSION
+        }
+    );
 
     // An unknown field at a readable version is damage, not a
     // migration: the strict `LogHeader` parse rejects it (f14's
@@ -133,12 +150,12 @@ fn header_faults_are_named_errors() {
     // shape, and the header's own precedent: no writer can produce one.
     for (name, header) in [
         (
-            "version-2-extra",
-            br#"{"format_version":2,"extra":true}"#.as_slice(),
+            "version-3-extra",
+            br#"{"format_version":3,"extra":true}"#.as_slice(),
         ),
         (
-            "version-1-extra",
-            br#"{"format_version":1,"extra":true}"#.as_slice(),
+            "version-2-extra",
+            br#"{"format_version":2,"extra":true}"#.as_slice(),
         ),
     ] {
         let mut extra = header.to_vec();
@@ -155,17 +172,17 @@ fn header_faults_are_named_errors() {
     // parse ever sees the field (D1's probe-first ordering — without it
     // this fixture reports `corrupt_store`, which is what the ordering
     // exists to prevent).
-    let mut newer_extra = br#"{"format_version":3,"extra":true}"#.to_vec();
+    let mut newer_extra = br#"{"format_version":4,"extra":true}"#.to_vec();
     newer_extra.push(b'\n');
     for line in &log_lines[1..] {
         newer_extra.extend_from_slice(line);
     }
-    let fixture = write_fixture(&dir, "version-3-extra.jsonl", &newer_extra);
+    let fixture = write_fixture(&dir, "version-4-extra.jsonl", &newer_extra);
     let error = JsonlStore::open_log(&fixture).unwrap_err();
     assert_eq!(
         error,
         StoreError::VersionMismatch {
-            found: 3,
+            found: 4,
             expected: FORMAT_VERSION
         }
     );
@@ -222,6 +239,7 @@ fn replay_rejects_a_burned_number() {
             task.id.clone(),
             at("2026-09-25T09:30:00Z"),
             TaskPatch {
+                wave: None,
                 status: Some(Status::Closed),
                 evidence: Some(Some("ran it".to_owned())),
                 ..TaskPatch::default()

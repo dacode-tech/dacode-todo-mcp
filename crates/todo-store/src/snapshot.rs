@@ -26,7 +26,7 @@
 //! plus the `log_offset` the covered events end at. The node arrays and
 //! the `blocks` edges reuse the add-events' serde and
 //! [`BlocksEdgeDto`], so a node or an edge has **one spelling in both
-//! files** — and `log_offset` couples this format to `event_log.v1`'s
+//! files** — and `log_offset` couples this format to `event_log.v3`'s
 //! exact bytes: an event-schema change moves two goldens.
 //!
 //! [`crate::Store::compact`] re-emits the log as `header + seed` and
@@ -83,7 +83,7 @@
 //! snapshot existed. t13's inspector is the only vantage positioned to
 //! flag that pair divergence; closing it needs a persistent compaction
 //! marker — a log-header field (f14's decision), a signed-format change
-//! moving `event_log.v1.golden` — so it is documented, not built.
+//! moving `event_log.v3.golden` — so it is documented, not built.
 //!
 //! # Durability: no directory fsync (f16, closed by decision)
 //!
@@ -112,7 +112,7 @@ use std::path::{Path, PathBuf};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use todo_domain::{
-    Counters, Decision, Doc, DomainError, Epic, Graph, Repo, RepoSlug, Task, TaskId,
+    Counters, Decision, Doc, DomainError, Epic, Graph, Repo, RepoSlug, Task, TaskId, Wave,
 };
 
 use crate::FORMAT_VERSION;
@@ -152,6 +152,10 @@ pub(crate) struct SnapshotDocument {
     pub(crate) decisions: Vec<Decision>,
     /// Every doc, ascending by id.
     pub(crate) docs: Vec<Doc>,
+    /// Every wave, ascending by id (D32). A v2 snapshot carries no
+    /// field and reads as the empty set.
+    #[serde(default)]
+    pub(crate) waves: Vec<Wave>,
     /// Every `blocks` edge in [`Graph::blocks_edges`]' total order, in
     /// the log's own edge spelling — one DTO for both files.
     pub(crate) blocks: Vec<BlocksEdgeDto>,
@@ -179,7 +183,7 @@ pub(crate) struct SnapshotDocument {
 /// is, and the diagnostic actionable. The house rule (`_rust.md`:
 /// named-field structs, never tuples, in a persisted schema) names
 /// `relates` as the format's one positional shape, kept for byte
-/// compatibility — `snapshot.v1.golden` does not move.
+/// compatibility — `snapshot.v2.golden` does not move.
 fn relates_from_arrays<'de, D>(deserializer: D) -> Result<Vec<(TaskId, TaskId)>, D::Error>
 where
     D: Deserializer<'de>,
@@ -199,7 +203,7 @@ where
 /// The rejection message of a `relates` entry that is not a pair.
 const DETAIL_RELATES_PAIR: &str = "a relates entry is a two-element array of task ids";
 
-/// The §3 counters as four named fields — the store-side DTO the domain's
+/// The §3 counters as named fields — the store-side DTO the domain's
 /// [`Counters`] deliberately is not (`Graph`'s doc: the persisted shape is
 /// the store's call, and `Counters` gets no serde). Named per kind so the
 /// positional `Counters::from_highest` cannot be fed a transposition that
@@ -215,6 +219,10 @@ pub(crate) struct CountersDto {
     pub(crate) decision: u64,
     /// The highest doc number issued.
     pub(crate) doc: u64,
+    /// The highest wave number issued (D32). A v2 snapshot carries no
+    /// field and reads as zero.
+    #[serde(default)]
+    pub(crate) wave: u64,
 }
 
 impl From<Counters> for CountersDto {
@@ -224,6 +232,7 @@ impl From<Counters> for CountersDto {
             task: counters.task(),
             decision: counters.decision(),
             doc: counters.doc(),
+            wave: counters.wave(),
         }
     }
 }
@@ -242,6 +251,7 @@ impl SnapshotDocument {
             tasks: graph.tasks().cloned().collect(),
             decisions: graph.decisions().cloned().collect(),
             docs: graph.docs().cloned().collect(),
+            waves: graph.waves().cloned().collect(),
             blocks: graph.blocks_edges().into_iter().map(Into::into).collect(),
             relates: graph.relates_pairs(),
         }
@@ -347,6 +357,9 @@ impl SnapshotDocument {
         for epic in self.epics {
             graph.insert_epic(epic).map_err(contradicted)?;
         }
+        for wave in self.waves {
+            graph.insert_wave(wave).map_err(contradicted)?;
+        }
         for task in self.tasks {
             graph.insert_task(task).map_err(contradicted)?;
         }
@@ -368,6 +381,7 @@ impl SnapshotDocument {
             self.counters.task,
             self.counters.decision,
             self.counters.doc,
+            self.counters.wave,
         ));
         Ok(graph)
     }
@@ -385,10 +399,11 @@ pub(crate) fn load_snapshot(path: &Path) -> Result<Option<SnapshotDocument>, Sto
         Err(error) => return Err(io_error(CONTEXT_READ, &error)),
     };
     // The version probe runs on the lenient shape first (module docs).
-    // The predecessor is readable (§15's strict superset — a v1
-    // snapshot's tasks carry no `estimate` and read as `None`); the
-    // next `snapshot()` call rewrites the document as the current
-    // version. Anything else is the migration question.
+    // The predecessor is readable (§4's strict superset — a v2
+    // snapshot's tasks carry no `wave` and read as `None`, its document
+    // no `waves`/`wave` and reads as empty/zero); the next `snapshot()`
+    // call rewrites the document as the current version. Anything else
+    // is the migration question.
     let probe: VersionProbe = from_bytes(&bytes).map_err(|error| corrupt(CONTEXT_PARSE, &error))?;
     if !is_readable(probe.format_version) {
         return Err(StoreError::VersionMismatch {
@@ -498,6 +513,11 @@ fn check_counter_coverage(graph: &Graph, counters: &CountersDto) -> Result<(), S
     for doc in graph.docs() {
         if doc.id.number() > counters.doc {
             return Err(uncovered("doc", counters.doc, &doc.id));
+        }
+    }
+    for wave in graph.waves() {
+        if wave.id.number() > counters.wave {
+            return Err(uncovered("wave", counters.wave, &wave.id));
         }
     }
     Ok(())

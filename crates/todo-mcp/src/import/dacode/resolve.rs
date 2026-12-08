@@ -168,6 +168,7 @@ fn finding_op(
 ) -> Result<PlanOp, ImportError> {
     Ok(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic,
             kind: TaskKind::Finding,
             title: format!("{source} {verb} {target}"),

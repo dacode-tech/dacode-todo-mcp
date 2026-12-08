@@ -204,6 +204,7 @@ mod progress {
         };
         let draft =
             |epic: &todo_domain::EpicId, title: &str, kind: TaskKind, status: Status| TaskDraft {
+                wave: None,
                 epic: epic.clone(),
                 kind,
                 title: title.to_owned(),
@@ -221,6 +222,7 @@ mod progress {
         let u1 = store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     evidence: Some("the milestone closed green".to_owned()),
                     ..draft(
                         &m0.id,
@@ -235,6 +237,7 @@ mod progress {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     evidence: Some("the gate ran green".to_owned()),
                     ..draft(&m0.id, "The zero gate", TaskKind::Gate, Status::Closed)
                 },
@@ -262,6 +265,7 @@ mod progress {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     note: Some("after milestone zero".to_owned()),
                     ..draft(&m1.id, "Known debt", TaskKind::Debt, Status::Deferred)
                 },
@@ -271,6 +275,7 @@ mod progress {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     note: Some("needs D2".to_owned()),
                     ..draft(&m1.id, "The blocked one", TaskKind::Task, Status::Blocked)
                 },
@@ -383,6 +388,7 @@ mod progress {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     epic: epic.id.clone(),
                     kind: TaskKind::Task,
                     title: "An alpha task".to_owned(),
@@ -473,6 +479,36 @@ mod progress {
         let document = render::json(&data_root, &fixture_slug())
             .expect("the lock-free render succeeds beside the held lock");
         assert!(document.contains("\"repo\": \"fixture\""));
+    }
+
+    /// A predecessor config is read by the render without writing or
+    /// locking: the config's migration belongs to `save_config`, and a
+    /// progress read over a v2 root leaves the bytes exactly as they
+    /// were — the registry lock is held by the test to prove it.
+    #[test]
+    fn a_v2_config_render_reads_without_writing_or_locking() {
+        let root = render_fixture();
+        let data_root = DataRoot::new(root.path());
+        data_root
+            .save_config(&rewards_config())
+            .expect("the config saves");
+        let v3 = fs::read(data_root.config_path()).expect("the config is readable");
+        let v2 = String::from_utf8(v3)
+            .expect("the config is UTF-8")
+            .replacen("\"format_version\":3", "\"format_version\":2", 1)
+            .into_bytes();
+        fs::write(data_root.config_path(), &v2).expect("the v2 fixture lands");
+
+        let registry_lock = data_root.lock_registry().expect("the lock acquires");
+        let document =
+            render::json(&data_root, &fixture_slug()).expect("the v2 config renders lock-free");
+        drop(registry_lock);
+        assert!(document.contains("\"repo\": \"fixture\""));
+        assert_eq!(
+            fs::read(data_root.config_path()).expect("the config is readable"),
+            v2,
+            "a render read leaves the predecessor bytes untouched"
+        );
     }
 
     /// The registry consult comes before the read: an unlisted slug is
@@ -1209,6 +1245,7 @@ mod progress {
     /// discipline the grant path requires.
     fn closing_patch() -> TaskPatch {
         TaskPatch {
+            wave: None,
             status: Some(Status::Closed),
             evidence: Some(Some("the closure evidence".to_owned())),
             ..TaskPatch::default()
@@ -1270,6 +1307,7 @@ mod progress {
             )
             .expect("E2 lands");
         let draft = |epic: &todo_domain::EpicId, title: &str, estimate: Option<Size>| TaskDraft {
+            wave: None,
             estimate,
             epic: epic.clone(),
             kind: TaskKind::Task,
@@ -1886,6 +1924,7 @@ mod progress {
             store
                 .add_task(
                     TaskDraft {
+                        wave: None,
                         epic: epic.id.clone(),
                         kind: TaskKind::Task,
                         title: title.to_owned(),

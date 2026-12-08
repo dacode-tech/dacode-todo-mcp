@@ -298,6 +298,7 @@ fn task_op(
 ) -> Result<PlanOp, IpmiError> {
     Ok(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic: epic.clone(),
             kind,
             title: item.title.clone(),
@@ -361,6 +362,7 @@ fn finding_op(
 ) -> Result<PlanOp, IpmiError> {
     Ok(PlanOp::AddTask {
         draft: TaskDraft {
+            wave: None,
             epic: epic.clone(),
             kind: TaskKind::Finding,
             title: format!("{source} gates {token}"),

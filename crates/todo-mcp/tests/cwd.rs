@@ -91,6 +91,7 @@ mod cwd {
         store
             .add_task(
                 TaskDraft {
+                    wave: None,
                     epic: epic.id,
                     kind: TaskKind::Task,
                     title: format!("The {slug} task"),
