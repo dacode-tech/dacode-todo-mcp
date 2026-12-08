@@ -294,12 +294,13 @@ impl StatusSummary {
     }
 }
 
-/// One `task_list` row (§6, D16): the task, its `blocked_by`
-/// annotation and its `priority`. The signed payload — the task, its
-/// blocker ids, every blocker's status, and the task's agent-set
-/// `priority` (D17) — and nothing else: no own status, no kind, no
-/// weight, no actionable mark; a field beyond the signed text is a
-/// wire change M3 would have to declare (judgment call (e)).
+/// One `task_list` row (§6, D16/D32): the task, its `blocked_by`
+/// annotation, its `priority` and its `wave`. The signed payload — the
+/// task, its blocker ids, every blocker's status, the task's agent-set
+/// `priority` (D17) and its wave membership (D32) — and nothing else:
+/// no own status, no kind, no weight, no actionable mark; a field
+/// beyond the signed text is a wire change M3 would have to declare
+/// (judgment call (e)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskRow {
     /// The task this row is about.
@@ -312,6 +313,9 @@ pub struct TaskRow {
     /// The task's agent-set `priority` (D17), read off the node —
     /// display-only, never an ordering input (D11, §11).
     pub priority: Option<Priority>,
+    /// The task's wave membership (D32), read off the node — at most
+    /// one wave, and `None` for a task outside every lane.
+    pub wave: Option<WaveId>,
 }
 
 /// One blocker of a [`TaskRow`]: the id and the **current** status of
@@ -525,35 +529,20 @@ impl Graph {
         }
     }
 
-    /// The decisions gating one epic scope: every decision with an
-    /// edge into the epic or into one of its tasks, deduplicated — a
-    /// decision gating both the epic and a task is one node. The epic
-    /// arm of the first narrowing cannot occur (only decisions target
-    /// an epic, §5.1); the task arm of the second is the point — a
-    /// task predecessor of one of the epic's tasks is not a gate of
-    /// the scope.
+    /// The decisions gating one epic scope: its own gates plus its
+    /// tasks' — the scope rule [`Graph::gating_decisions_of_scope`]
+    /// implements, restricted to one epic.
     fn gating_decisions(&self, epic: &EpicId, tasks: &[TaskId]) -> BTreeSet<DecisionId> {
-        let mut gating = BTreeSet::new();
-        for end in self.blocked_by(&BlockEnd::Epic(epic.clone())) {
-            if let BlockEnd::Decision(id) = end {
-                gating.insert(id);
-            }
-        }
-        for id in tasks {
-            for end in self.blocked_by(&BlockEnd::Task(id.clone())) {
-                if let BlockEnd::Decision(id) = end {
-                    gating.insert(id);
-                }
-            }
-        }
-        gating
+        let epics = BTreeSet::from([epic.clone()]);
+        let tasks: Vec<&Task> = tasks.iter().filter_map(|id| self.task(id)).collect();
+        self.gating_decisions_of_scope(&epics, &tasks)
     }
 
     /// The decisions gating a wave scope: every decision with an edge
     /// into one of the members' epics or into a member task, deduplicated
     /// — the same membership rule the epic scope uses, unioned over the
     /// member epics (D32).
-    fn gating_decisions_of_scope(
+    pub(super) fn gating_decisions_of_scope(
         &self,
         epics: &BTreeSet<EpicId>,
         tasks: &[&Task],

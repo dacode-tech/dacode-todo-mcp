@@ -52,7 +52,11 @@ mod protocol {
         roll-up. When the user assigns a work stream (one epic), pass its \
         `epic` on every selection call — `next_task`, `next_items`, \
         `task_list` and `status_summary` all take it; sessions scoped to \
-        different epics of one repository never cross. One epic's subtree \
+        different epics of one repository never cross. Waves group parallel \
+        work across epics: `wave_add`, `wave_list` and `wave_update` manage \
+        them; `next_task`, `next_items`, `task_list`, `status_summary` and \
+        `graph_show` take a `wave` scope beside `epic`, and a task carries \
+        at most one `wave`. One epic's subtree \
         is `graph_show` with the `epic` parameter — there is no \
         `epic_show` tool; the per-node shows are `repo_show`, `task_show` \
         and `decision_show`. Closing a task requires \
@@ -295,7 +299,10 @@ mod protocol {
                 "task_list",
                 "task_show",
                 "task_unlink",
-                "task_update"
+                "task_update",
+                "wave_add",
+                "wave_list",
+                "wave_update"
             ],
             "the router composes every landed cluster, sorted by name"
         );

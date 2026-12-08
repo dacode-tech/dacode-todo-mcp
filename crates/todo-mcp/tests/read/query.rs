@@ -25,25 +25,37 @@ use crate::common::{assert_carrier, assert_golden, call, drive, fixture, structu
 // =================================================================
 
 /// `next_task`'s request order: the repo scope, the two epic scopes,
-/// an unknown repo, an unknown epic, a malformed epic id, a malformed
-/// slug, an unknown argument field.
+/// the wave scope alone and with an epic (AND), an unknown repo, an
+/// unknown epic, an unknown/cross-repo wave, malformed ids and slug,
+/// an unknown argument field.
 fn next_task_requests() -> Vec<String> {
     vec![
         call(2, "next_task", r#"{"repo":"fixture"}"#),
         call(3, "next_task", r#"{"repo":"fixture","epic":"fixture:E1"}"#),
         call(4, "next_task", r#"{"repo":"fixture","epic":"fixture:E2"}"#),
-        call(5, "next_task", r#"{"repo":"nosuch"}"#),
-        call(6, "next_task", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
-        call(7, "next_task", r#"{"repo":"fixture","epic":"fixture:U1"}"#),
-        call(8, "next_task", r#"{"repo":"Bad!"}"#),
-        call(9, "next_task", r#"{"repo":"fixture","epik":"fixture:E1"}"#),
+        call(5, "next_task", r#"{"repo":"fixture","wave":"fixture:W1"}"#),
+        call(
+            6,
+            "next_task",
+            r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+        ),
+        call(7, "next_task", r#"{"repo":"nosuch"}"#),
+        call(8, "next_task", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
+        call(9, "next_task", r#"{"repo":"fixture","wave":"fixture:W9"}"#),
+        call(10, "next_task", r#"{"repo":"fixture","wave":"alpha:W1"}"#),
+        call(11, "next_task", r#"{"repo":"fixture","epic":"fixture:U1"}"#),
+        call(12, "next_task", r#"{"repo":"fixture","wave":"fixture:E1"}"#),
+        call(13, "next_task", r#"{"repo":"Bad!"}"#),
+        call(14, "next_task", r#"{"repo":"fixture","epik":"fixture:E1"}"#),
     ]
 }
 
 /// `next_items`'s request order: the repo scope at the default limit
 /// and an explicit one, the epic scope both ways, the task scope both
-/// ways, the contradictory scopes, an unknown repo, an unknown epic,
-/// an unknown task, a malformed task id, a malformed slug.
+/// ways, the wave scope alone and with an epic (AND), the
+/// contradictory scopes (epic+task, wave+task), an unknown repo, an
+/// unknown epic, an unknown task, unknown and malformed wave ids, a
+/// malformed task id, a malformed slug.
 fn next_items_requests() -> Vec<String> {
     vec![
         call(2, "next_items", r#"{"repo":"fixture"}"#),
@@ -65,29 +77,52 @@ fn next_items_requests() -> Vec<String> {
             "next_items",
             r#"{"repo":"fixture","epic":"fixture:E1","task":"fixture:U1"}"#,
         ),
-        call(9, "next_items", r#"{"repo":"nosuch"}"#),
+        call(9, "next_items", r#"{"repo":"fixture","wave":"fixture:W1"}"#),
         call(
             10,
+            "next_items",
+            r#"{"repo":"fixture","epic":"fixture:E2","wave":"fixture:W1"}"#,
+        ),
+        call(11, "next_items", r#"{"repo":"nosuch"}"#),
+        call(
+            12,
             "next_items",
             r#"{"repo":"fixture","epic":"fixture:E9"}"#,
         ),
         call(
-            11,
+            13,
             "next_items",
             r#"{"repo":"fixture","task":"fixture:U99"}"#,
         ),
         call(
-            12,
+            14,
+            "next_items",
+            r#"{"repo":"fixture","wave":"fixture:W9"}"#,
+        ),
+        call(
+            15,
+            "next_items",
+            r#"{"repo":"fixture","wave":"fixture:W1","task":"fixture:U1"}"#,
+        ),
+        call(16, "next_items", r#"{"repo":"fixture","wave":"alpha:W1"}"#),
+        call(
+            17,
             "next_items",
             r#"{"repo":"fixture","task":"fixture:E1"}"#,
         ),
-        call(13, "next_items", r#"{"repo":"Bad!"}"#),
+        call(
+            18,
+            "next_items",
+            r#"{"repo":"fixture","wave":"fixture:E1"}"#,
+        ),
+        call(19, "next_items", r#"{"repo":"Bad!"}"#),
     ]
 }
 
 /// `status_summary`'s request order: the repo scope, the two epic
-/// scopes, an unknown repo, an unknown epic, a malformed epic id, a
-/// malformed slug.
+/// scopes, the wave scope alone and with an epic (AND), an unknown
+/// repo, an unknown epic, an unknown/cross-repo wave, malformed ids
+/// and slug.
 fn status_summary_requests() -> Vec<String> {
     vec![
         call(2, "status_summary", r#"{"repo":"fixture"}"#),
@@ -101,18 +136,43 @@ fn status_summary_requests() -> Vec<String> {
             "status_summary",
             r#"{"repo":"fixture","epic":"fixture:E2"}"#,
         ),
-        call(5, "status_summary", r#"{"repo":"nosuch"}"#),
+        call(
+            5,
+            "status_summary",
+            r#"{"repo":"fixture","wave":"fixture:W1"}"#,
+        ),
         call(
             6,
+            "status_summary",
+            r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+        ),
+        call(7, "status_summary", r#"{"repo":"nosuch"}"#),
+        call(
+            8,
             "status_summary",
             r#"{"repo":"fixture","epic":"fixture:E9"}"#,
         ),
         call(
-            7,
+            9,
+            "status_summary",
+            r#"{"repo":"fixture","wave":"fixture:W9"}"#,
+        ),
+        call(
+            10,
+            "status_summary",
+            r#"{"repo":"fixture","wave":"alpha:W1"}"#,
+        ),
+        call(
+            11,
             "status_summary",
             r#"{"repo":"fixture","epic":"fixture:U1"}"#,
         ),
-        call(8, "status_summary", r#"{"repo":"Bad!"}"#),
+        call(
+            12,
+            "status_summary",
+            r#"{"repo":"fixture","wave":"fixture:E1"}"#,
+        ),
+        call(13, "status_summary", r#"{"repo":"Bad!"}"#),
     ]
 }
 
@@ -277,9 +337,12 @@ fn tools_list_advertises_output_schemas_with_single_line_descriptions() {
             "task_list",
             "task_show",
             "task_unlink",
-            "task_update"
+            "task_update",
+            "wave_add",
+            "wave_list",
+            "wave_update"
         ],
-        "all twenty-seven landed tools, sorted by name"
+        "all thirty landed tools, sorted by name"
     );
     for tool in tools {
         assert!(
@@ -765,6 +828,13 @@ fn unknown_ids_carry_their_codes_via_the_carrier() {
                 "decision_show",
                 r#"{"repo":"fixture","decision":"fixture:D9"}"#,
             ),
+            call(12, "next_task", r#"{"repo":"fixture","wave":"fixture:W9"}"#),
+            call(13, "next_items", r#"{"repo":"fixture","wave":"alpha:W1"}"#),
+            call(
+                14,
+                "status_summary",
+                r#"{"repo":"fixture","wave":"fixture:W9"}"#,
+            ),
         ],
     );
     let expected = [
@@ -778,6 +848,9 @@ fn unknown_ids_carry_their_codes_via_the_carrier() {
         "unknown id: fixture:E9",
         "unknown id: fixture:U99",
         "unknown id: fixture:D9",
+        "unknown id: fixture:W9",
+        "unknown id: alpha:W1",
+        "unknown id: fixture:W9",
     ];
     for (response, message) in driven.responses.iter().zip(expected) {
         assert_carrier(response, "unknown_id", message);
@@ -808,6 +881,11 @@ fn malformed_ids_and_slugs_carry_invalid_before_the_store_is_touched() {
                 r#"{"repo":"fixture","decision":"fixture:U1"}"#,
             ),
             call(7, "next_task", r#"{"repo":"nosuch","epic":"bad"}"#),
+            call(
+                8,
+                "next_items",
+                r#"{"repo":"fixture","wave":"fixture:W1","task":"fixture:U1"}"#,
+            ),
         ],
     );
     let expected = [
@@ -817,6 +895,7 @@ fn malformed_ids_and_slugs_carry_invalid_before_the_store_is_touched() {
         "invalid node id: \"fixture:D1\"",
         "invalid node id: \"fixture:U1\"",
         "invalid node id: \"bad\"",
+        "wave and task are mutually exclusive scopes",
     ];
     for (response, message) in driven.responses.iter().zip(expected) {
         assert_carrier(response, "invalid", message);
@@ -890,6 +969,32 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
                 "status_summary",
                 r#"{"repo":"fixture","epic":"fixture:E2"}"#,
             ),
+            call(9, "next_task", r#"{"repo":"fixture","wave":"fixture:W1"}"#),
+            call(
+                10,
+                "next_task",
+                r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+            ),
+            call(
+                11,
+                "next_items",
+                r#"{"repo":"fixture","wave":"fixture:W1"}"#,
+            ),
+            call(
+                12,
+                "next_items",
+                r#"{"repo":"fixture","epic":"fixture:E2","wave":"fixture:W1"}"#,
+            ),
+            call(
+                13,
+                "status_summary",
+                r#"{"repo":"fixture","wave":"fixture:W1"}"#,
+            ),
+            call(
+                14,
+                "status_summary",
+                r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+            ),
         ],
     );
     // The drive's server has exited, so its locks are released and the
@@ -944,6 +1049,66 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
             &driven.responses[6],
             graph
                 .status_summary_of_epic(&"fixture:E2".parse().unwrap(), None)
+                .unwrap(),
+        ),
+    ] {
+        let wire = structured(response);
+        assert_status_counts(&wire["epics"], &answer.epics);
+        assert_status_counts(&wire["tasks"], &answer.tasks);
+        assert_eq!(wire["decisions"]["open"], json!(answer.decisions.open));
+        assert_eq!(wire["decisions"]["signed"], json!(answer.decisions.signed));
+        assert_eq!(
+            wire["decisions"]["superseded"],
+            json!(answer.decisions.superseded)
+        );
+        assert_eq!(wire["docs"], json!(answer.docs));
+        assert_eq!(wire["open"]["epics"], json!(answer.open.epics));
+        assert_eq!(wire["open"]["tasks"], json!(answer.open.tasks));
+        assert_eq!(wire["open"]["decisions"], json!(answer.open.decisions));
+        assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
+        assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
+    }
+
+    // The wave scopes (D32): alone, and ANDed with the epic.
+    let wave: todo_domain::WaveId = "fixture:W1".parse().unwrap();
+    let answer = graph.next_task(Some(&wave)).unwrap();
+    let wire = structured(&driven.responses[7]);
+    assert_eq!(wire["task"], json!(answer.task.map(|id| id.to_string())));
+    assert_eq!(wire["priority"], json!(answer.priority.map(|p| p.as_str())));
+    assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
+    assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
+
+    let answer = graph
+        .next_task_of_epic(&"fixture:E1".parse().unwrap(), Some(&wave))
+        .unwrap();
+    let wire = structured(&driven.responses[8]);
+    assert_eq!(wire["task"], json!(answer.task.map(|id| id.to_string())));
+    assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
+    assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
+
+    let answer = graph.next_items(Some(&wave), 10).unwrap();
+    let wire = structured(&driven.responses[9]);
+    assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
+    assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
+    assert_next_items(&wire, &answer);
+
+    let answer = graph
+        .next_items_of_epic(&"fixture:E2".parse().unwrap(), Some(&wave), 10)
+        .unwrap();
+    let wire = structured(&driven.responses[10]);
+    assert_eq!(wire["deferred"]["total"], json!(answer.deferred.total));
+    assert_eq!(wire["deferred"]["ready"], json!(answer.deferred.ready));
+    assert_next_items(&wire, &answer);
+
+    for (response, answer) in [
+        (
+            &driven.responses[11],
+            graph.status_summary(Some(&wave)).unwrap(),
+        ),
+        (
+            &driven.responses[12],
+            graph
+                .status_summary_of_epic(&"fixture:E1".parse().unwrap(), Some(&wave))
                 .unwrap(),
         ),
     ] {

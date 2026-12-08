@@ -16,7 +16,9 @@
 //! explicit value always wins) and `epic` as a plain `String` parsed
 //! with `FromStr` — a malformed value is
 //! §6.1's `invalid` through the carrier before the store is touched
-//! (the registry.rs/query.rs precedent) — while `status` and `kind`
+//! (the registry.rs/query.rs precedent) — `wave` is parsed the same
+//! way and ANDs with `epic`; a wave the graph does not hold is
+//! `unknown_id` — while `status` and `kind`
 //! are typed enums: a wrong spelling is rmcp's own codeless argument
 //! fault, not `invalid`, because the input schema itself enumerates
 //! the closed set and a wrong enum value is an argument-shape fault
@@ -65,6 +67,7 @@
 //! file. The split, if a sixth tool ever joins, is the dump half
 //! (`GraphShowDto` and its builders) into its own module.
 
+use std::collections::BTreeSet;
 use std::str::FromStr;
 
 use rmcp::handler::server::wrapper::Parameters;
@@ -74,13 +77,13 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use todo_domain::{
     BlockEnd, Blocker, Decision, DomainError, Epic, EpicId, Graph, RepoSlug, Status, Task,
-    TaskFilter, TaskKind, TaskRow, ValueError,
+    TaskFilter, TaskId, TaskKind, TaskRow, ValueError, WaveId,
 };
 use todo_store::Registry;
 
 use crate::dto::{
     DecisionDto, DecisionStatusDto, DocDto, EpicDto, PriorityDto, RepoDto, StatusDto, TaskDto,
-    TaskKindDto,
+    TaskKindDto, WaveDto,
 };
 use crate::{ServerState, TodoServer, ToolError, error_carrier, repo_of, structured};
 
@@ -88,9 +91,9 @@ use crate::{ServerState, TodoServer, ToolError, error_carrier, repo_of, structur
 // The params structs
 // =================================================================
 
-/// `task_list`'s parameters (§6): the repository, the optional epic
-/// filter, and the three value filters — status, kind and the
-/// deferred-scoped readiness — all ANDed by the domain.
+/// `task_list`'s parameters (§6, D32): the repository, the optional
+/// epic and wave scopes, and the three value filters — status, kind and
+/// the deferred-scoped readiness — all ANDed by the domain.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TaskListParams {
@@ -98,6 +101,8 @@ pub(crate) struct TaskListParams {
     pub repo: Option<String>,
     /// The optional epic filter (§6): the scope becomes that epic's tasks in their induced canonical order, e.g. `camera:E1`.
     pub epic: Option<String>,
+    /// The optional wave filter (D32): only tasks in that wave, ANDed with the other filters, e.g. `camera:W2`.
+    pub wave: Option<String>,
     /// The optional status filter: one of the six lifecycle statuses, ANDed with the other filters.
     pub status: Option<StatusDto>,
     /// The optional kind filter: one of task, gate, finding, debt, ANDed with the other filters.
@@ -142,6 +147,8 @@ pub(crate) struct GraphShowParams {
     pub repo: Option<String>,
     /// The optional epic scope (§6.2): that epic's subtree plus its gating decisions; with `repo` also given, the explicit repo is authoritative.
     pub epic: Option<String>,
+    /// The optional wave scope (D32): that wave's member tasks grouped under their epics plus the wave node; with `repo`/`epic` also given they narrow it.
+    pub wave: Option<String>,
 }
 
 // =================================================================
@@ -155,7 +162,7 @@ pub(crate) struct TaskListDto {
     pub tasks: Vec<TaskRowDto>,
 }
 
-/// One `task_list` row (§6, D16/D17): the task's id, its blocked-by annotation and its priority — the domain's `TaskRow` mirrored, nothing else.
+/// One `task_list` row (§6, D16/D17/D32): the task's id, its blocked-by annotation, its priority and its wave — the domain's `TaskRow` mirrored, nothing else.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub(crate) struct TaskRowDto {
     /// The task this row is about, e.g. `camera:U7`.
@@ -164,6 +171,8 @@ pub(crate) struct TaskRowDto {
     pub blocked_by: Vec<BlockerDto>,
     /// The task's agent-set priority (D17) — high, medium, low or null; display-only, never an ordering input.
     pub priority: Option<PriorityDto>,
+    /// The task's wave membership (D32): the wave id, or null for a task outside every lane.
+    pub wave: Option<String>,
 }
 
 impl From<TaskRow> for TaskRowDto {
@@ -172,6 +181,7 @@ impl From<TaskRow> for TaskRowDto {
             task: row.task.to_string(),
             blocked_by: row.blocked_by.iter().map(BlockerDto::from).collect(),
             priority: row.priority.map(PriorityDto::from),
+            wave: row.wave.map(|wave| wave.to_string()),
         }
     }
 }
@@ -266,17 +276,19 @@ pub(crate) struct GraphShowDto {
     pub repos: Vec<RepoDumpDto>,
 }
 
-/// One repo's half of the dump (§6.2): the repo node, its epic groups, its decisions and its docs.
+/// One repo's half of the dump (§6.2): the repo node, its epic groups, its decisions, its docs and its waves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 pub(crate) struct RepoDumpDto {
     /// The repo node itself — the handover context: where the checkout lives.
     pub repo: RepoDto,
     /// The repo's epic groups, ascending by epic id; the epic scope holds the one group.
     pub epics: Vec<EpicGroupDto>,
-    /// The repo's decisions, ascending by id, each with the tasks and epics it gates; the epic scope holds the gate set alone.
+    /// The repo's decisions, ascending by id, each with the tasks and epics it gates; the epic and wave scopes hold their gate sets alone.
     pub decisions: Vec<DecisionNodeDto>,
     /// The repo's docs, ascending by id; the epic scope holds none — a doc has no epic field.
     pub docs: Vec<DocDto>,
+    /// The waves in scope, ascending by id: every wave for the repo scope, the waves with a member in the epic scope, and the one wave for the wave scope (D32).
+    pub waves: Vec<WaveDto>,
 }
 
 /// One epic group of the dump (§6.2): the epic node, its own gating decisions, and its tasks in the epic's induced canonical order.
@@ -342,9 +354,14 @@ fn answer_task_list(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
     let filter = TaskFilter {
         epic,
-        wave: None,
+        wave,
         status: params.status.map(Status::from),
         kind: params.kind.map(TaskKind::from),
         ready: params.ready,
@@ -444,7 +461,20 @@ fn answer_graph_show(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
-    if let Some(epic) = epic.as_ref() {
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
+    if let Some(wave) = wave.as_ref() {
+        let slug = match repo.as_ref() {
+            Some(slug) => slug.clone(),
+            None => wave.repo().clone(),
+        };
+        let graph = state.resolve_read(&slug)?;
+        let dump = wave_scope_dump(graph.graph(), wave, epic.as_ref())?;
+        Ok(GraphShowDto { repos: vec![dump] })
+    } else if let Some(epic) = epic.as_ref() {
         let slug = match repo.as_ref() {
             Some(slug) => slug.clone(),
             None => epic.repo().clone(),
@@ -484,11 +514,13 @@ fn repo_scope_dump(graph: &Graph) -> Result<RepoDumpDto, ToolError> {
         .map(|node| decision_node(graph, node))
         .collect();
     let docs = graph.docs().map(DocDto::from).collect();
+    let waves = graph.waves().map(WaveDto::from).collect();
     Ok(RepoDumpDto {
         repo: RepoDto::from(graph.repo()),
         epics,
         decisions,
         docs,
+        waves,
     })
 }
 
@@ -517,11 +549,22 @@ fn epic_scope_dump(graph: &Graph, epic: &EpicId) -> Result<RepoDumpDto, ToolErro
         .filter_map(|id| graph.decision(id))
         .map(|node| decision_node(graph, node))
         .collect();
+    let waves = graph
+        .waves()
+        .filter(|wave| {
+            graph
+                .tasks_of_wave(&wave.id)
+                .iter()
+                .any(|task| &task.epic == epic)
+        })
+        .map(WaveDto::from)
+        .collect();
     Ok(RepoDumpDto {
         repo: RepoDto::from(graph.repo()),
         epics: vec![group],
         decisions,
         docs: Vec::new(),
+        waves,
     })
 }
 
@@ -531,6 +574,17 @@ fn epic_scope_dump(graph: &Graph, epic: &EpicId) -> Result<RepoDumpDto, ToolErro
 /// both callers hold it — but the propagated error is the domain's
 /// own answer, not a forged one.
 fn epic_group(graph: &Graph, node: &Epic) -> Result<EpicGroupDto, ToolError> {
+    epic_group_filtered(graph, node, |_| true)
+}
+
+/// [`epic_group`] over an epic's task subset: the tasks in the epic's
+/// induced canonical order that `include` accepts — the wave scope's
+/// grouping (its members still grouped under their epics, D32).
+fn epic_group_filtered(
+    graph: &Graph,
+    node: &Epic,
+    include: impl Fn(&TaskId) -> bool,
+) -> Result<EpicGroupDto, ToolError> {
     let order = graph.canonical_order_of_epic(&node.id)?;
     Ok(EpicGroupDto {
         epic: EpicDto::from(node),
@@ -540,9 +594,62 @@ fn epic_group(graph: &Graph, node: &Epic) -> Result<EpicGroupDto, ToolError> {
         // miss; a miss drops the task rather than inventing a node.
         tasks: order
             .iter()
+            .filter(|id| include(id))
             .filter_map(|id| graph.task(id))
             .map(|task| task_node(graph, task))
             .collect(),
+    })
+}
+
+/// The wave-scoped dump (§6.2, D32): the wave node, its member tasks
+/// grouped under their epics in each epic's induced canonical order,
+/// and the decisions gating those members (the explicit epic's gates
+/// included); docs stay out — a doc has no wave or epic field.
+fn wave_scope_dump(
+    graph: &Graph,
+    wave: &WaveId,
+    epic_filter: Option<&EpicId>,
+) -> Result<RepoDumpDto, ToolError> {
+    let node = graph.wave(wave).ok_or_else(|| {
+        ToolError::from(DomainError::UnknownId {
+            id: wave.to_string(),
+        })
+    })?;
+    if let Some(epic) = epic_filter
+        && graph.epic(epic).is_none()
+    {
+        return Err(ToolError::from(DomainError::UnknownId {
+            id: epic.to_string(),
+        }));
+    }
+    let members: Vec<&Task> = graph
+        .tasks_of_wave(&node.id)
+        .into_iter()
+        .filter(|task| epic_filter.is_none_or(|epic| &task.epic == epic))
+        .collect();
+    let epic_ids: BTreeSet<EpicId> = members.iter().map(|task| task.epic.clone()).collect();
+    let member_ids: BTreeSet<TaskId> = members.iter().map(|task| task.id.clone()).collect();
+    let mut epics = Vec::with_capacity(epic_ids.len());
+    for epic in epic_ids {
+        let Some(node) = graph.epic(&epic) else {
+            continue;
+        };
+        epics.push(epic_group_filtered(graph, node, |id| {
+            member_ids.contains(id)
+        })?);
+    }
+    let decisions = graph
+        .gating_decisions_of_wave(wave, epic_filter)?
+        .iter()
+        .filter_map(|id| graph.decision(id))
+        .map(|node| decision_node(graph, node))
+        .collect();
+    Ok(RepoDumpDto {
+        repo: RepoDto::from(graph.repo()),
+        epics,
+        decisions,
+        docs: Vec::new(),
+        waves: vec![WaveDto::from(node)],
     })
 }
 

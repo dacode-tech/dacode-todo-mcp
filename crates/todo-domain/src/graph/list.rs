@@ -143,6 +143,8 @@
 //!   built by, so the two surfaces cannot drift. The thin listings
 //!   stay bare ids: D16's signed text annotates `task_list` alone.
 
+use std::collections::BTreeSet;
+
 use crate::error::DomainError;
 use crate::id::{DecisionId, DocId, EpicId, TaskId, WaveId};
 use crate::node::Task;
@@ -190,6 +192,37 @@ pub struct TaskFilter {
 }
 
 impl Graph {
+    /// The decisions gating a wave scope (D32), ascending: the member
+    /// epics' and member tasks' gates; with `epic`, that epic's own
+    /// gates join and the members narrow to it. An unknown wave or epic
+    /// is `unknown_id`; the gate rule itself is `summary`'s one home.
+    pub fn gating_decisions_of_wave(
+        &self,
+        wave: &WaveId,
+        epic: Option<&EpicId>,
+    ) -> Result<Vec<DecisionId>, DomainError> {
+        self.require_wave(wave)?;
+        let mut epics = BTreeSet::new();
+        if let Some(epic) = epic {
+            if self.epic(epic).is_none() {
+                return Err(DomainError::UnknownId {
+                    id: epic.to_string(),
+                });
+            }
+            epics.insert(epic.clone());
+        }
+        let members: Vec<&Task> = self
+            .tasks_of_wave(wave)
+            .into_iter()
+            .filter(|task| epic.is_none_or(|epic| &task.epic == epic))
+            .collect();
+        epics.extend(members.iter().map(|task| task.epic.clone()));
+        Ok(self
+            .gating_decisions_of_scope(&epics, &members)
+            .into_iter()
+            .collect())
+    }
+
     /// The tasks of this repository matching `filter` (§6's
     /// `task_list`), as [`TaskRow`]s in §5.2 canonical order:
     /// [`Graph::canonical_order`] with no epic filter,
@@ -225,10 +258,12 @@ impl Graph {
                 // missing-node arm is unreachable (judgment call (e))
                 // and answers `None` rather than inventing a priority.
                 let priority = self.task(&id).and_then(|node| node.priority);
+                let wave = self.task(&id).and_then(|node| node.wave.as_ref()).cloned();
                 TaskRow {
                     task: id,
                     blocked_by,
                     priority,
+                    wave,
                 }
             })
             .collect())

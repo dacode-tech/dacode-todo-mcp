@@ -322,7 +322,7 @@ fn assert_carrier_shape(response: &str, expected_code: &str) {
 /// One sweep row: the tool, its otherwise-valid arguments — so the
 /// unknown repo is the row's only fault — and the uniform code the
 /// row asserts. Alphabetical by tool, the `tools/list` order.
-const SWEEP: [(&str, &str, &str); 24] = [
+const SWEEP: [(&str, &str, &str); 27] = [
     (
         "decision_add",
         r#"{"repo":"nosuch","title":"x","status":"open","options":["(a)"],"confidence":"low"}"#,
@@ -407,6 +407,17 @@ const SWEEP: [(&str, &str, &str); 24] = [
         r#"{"repo":"nosuch","task":"fixture:U1","title":"x"}"#,
         "unknown_id",
     ),
+    (
+        "wave_add",
+        r#"{"repo":"nosuch","title":"x","description":"","status":"open"}"#,
+        "unknown_id",
+    ),
+    ("wave_list", r#"{"repo":"nosuch"}"#, "unknown_id"),
+    (
+        "wave_update",
+        r#"{"repo":"nosuch","wave":"fixture:W1","title":"x"}"#,
+        "unknown_id",
+    ),
 ];
 
 /// The carrier conformance sweep: one error path through every tool
@@ -453,7 +464,7 @@ fn every_tools_error_carrier_is_shaped_identically() {
 /// the stamps normalized) or clock-free (compared byte-exactly). The
 /// writes mutate the fresh fixture in this fixed sequence, so both
 /// runs see the same states and allocate the same ids.
-const TWICE_RUN: [(&str, &str, bool); 25] = [
+const TWICE_RUN: [(&str, &str, bool); 28] = [
     // The reads, over the pristine fixture — clock-free.
     ("next_task", r#"{"repo":"fixture"}"#, false),
     ("next_items", r#"{"repo":"fixture"}"#, false),
@@ -472,6 +483,7 @@ const TWICE_RUN: [(&str, &str, bool); 25] = [
     ("epic_list", r#"{"repo":"fixture"}"#, false),
     ("decision_list", r#"{"repo":"fixture"}"#, false),
     ("doc_list", r#"{"repo":"fixture"}"#, false),
+    ("wave_list", r#"{"repo":"fixture"}"#, false),
     ("graph_show", r#"{}"#, false),
     // The repo tools: three clock-free, `repo_register` stamped in
     // `registered_at`.
@@ -496,6 +508,17 @@ const TWICE_RUN: [(&str, &str, bool); 25] = [
     (
         "epic_update",
         r#"{"repo":"fixture","epic":"fixture:E3","title":"Third epic retitled"}"#,
+        false,
+    ),
+    // The wave writers — a wave carries no timestamps (§3, D32).
+    (
+        "wave_add",
+        r#"{"repo":"fixture","title":"Third wave","description":"A third lane.","status":"open"}"#,
+        false,
+    ),
+    (
+        "wave_update",
+        r#"{"repo":"fixture","wave":"fixture:W3","title":"Third wave retitled"}"#,
         false,
     ),
     // The edge writers — the echo carries no timestamp.
@@ -804,6 +827,7 @@ fn u1_record(title: &str) -> Value {
         "id": "fixture:U1",
         "repo": "fixture",
         "epic": "fixture:E1",
+        "wave": "fixture:W1",
         "kind": "task",
         "title": title,
         "body": "",

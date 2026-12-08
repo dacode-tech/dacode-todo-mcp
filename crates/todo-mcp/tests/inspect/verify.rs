@@ -31,9 +31,9 @@ use tempfile::TempDir;
 use todo_store::{FORMAT_VERSION, Store};
 
 use crate::inspect::fixtures::{
-    GARBAGE_LINE, assert_no_debris, at, build_short_store, camera_slug, data_root, diverged_pair,
-    log_bytes, log_path, root_arg, run_cli, run_cli_cwd, short_store_bytes, torn,
-    with_header_version, with_interior_garbage,
+    GARBAGE_LINE, assert_no_debris, at, build_golden_store, build_short_store, camera_slug,
+    data_root, diverged_pair, log_bytes, log_path, root_arg, run_cli, run_cli_cwd,
+    short_store_bytes, torn, with_header_version, with_interior_garbage,
 };
 
 fn verify(dir: &TempDir) -> crate::inspect::fixtures::CliRun {
@@ -50,6 +50,7 @@ fn short_report(log_bytes: usize) -> String {
          tasks: 2\n\
          decisions: 0\n\
          docs: 0\n\
+         waves: 0\n\
          blocks: 1\n\
          relates: 0\n\
          log_bytes: {log_bytes}\n\
@@ -289,6 +290,21 @@ fn a_live_writer_holding_the_write_handle_is_answered_through_the_lock_free_read
 /// the fragment, `log_bytes` the stat's whole file. The damage reading
 /// of the same bytes — no writer alive, the strict arm — is the
 /// torn-tail pin above.
+#[test]
+fn a_wave_bearing_store_reports_its_wave_count() {
+    // The reviewers' audit gap: a store holding a wave must not verify
+    // clean while omitting it. The golden world carries W1; the report
+    // names it beside the other node counts.
+    let dir = TempDir::new().unwrap();
+    let root = data_root(&dir);
+    drop(build_golden_store(&root));
+    let run = verify(&dir);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stderr, "");
+    assert!(run.stdout.contains("waves: 1\n"), "{:?}", run.stdout);
+    assert!(run.stdout.ends_with("status: ok\n"));
+}
+
 #[test]
 fn a_torn_tail_beside_a_live_writer_reads_as_an_append_in_flight() {
     let dir = TempDir::new().unwrap();

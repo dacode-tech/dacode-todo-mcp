@@ -1,10 +1,10 @@
 //! The shared wire vocabulary: the server-local mirrors of
 //! the domain's node and vocabulary types that every tool cluster
 //! translates through — the vocabulary enums, [`ReferenceDto`],
-//! [`TaskDto`], [`EpicDto`], [`DecisionDto`], [`DocDto`], [`RepoDto`]
-//! and [`DeferredDto`] — the pieces the listing and mutation clusters
-//! also consume, so the node mirrors have one home instead of
-//! per-cluster copies.
+//! [`TaskDto`], [`EpicDto`], [`DecisionDto`], [`DocDto`], [`WaveDto`],
+//! [`RepoDto`] and [`DeferredDto`] — the pieces the listing and
+//! mutation clusters also consume, so the node mirrors have one home
+//! instead of per-cluster copies.
 //!
 //! Server-local on purpose (§2): no `schemars` dependency reaches the
 //! domain, so the outputSchema a client sees is generated here, from
@@ -29,17 +29,17 @@
 //! module's flatten post-pass renders them in the flat idiom — the
 //! presentation t88 pinned.
 //!
-//! Over the 600-line target by recorded exception (D31): the status
-//! alias deserializer lives beside the mirror it feeds, so the
-//! canonical-output/alias-input boundary reads in one place; the split,
-//! when the file next grows, is the status vocabulary pair into its own
-//! module.
+//! Over the 600-line target by recorded exception (board §5/U109,
+//! opened after D31's status alias deserializer): the alias lives
+//! beside the mirror it feeds, so the canonical-output/alias-input
+//! boundary reads in one place; the split, when the file next grows, is
+//! the status vocabulary pair into its own module.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use todo_domain::{
     Confidence, Decision, DecisionStatus, DeferredSummary, Doc, Epic, Priority, Reference,
-    ReferenceKind, Repo, Size, Status, Task, TaskKind,
+    ReferenceKind, Repo, Size, Status, Task, TaskKind, Wave,
 };
 
 /// The wire mirror of the task/epic lifecycle status (§3, D9): `open`, `in_work`, `blocked`, `deferred`, `closed`, `wontfix`.
@@ -394,6 +394,8 @@ pub(crate) struct TaskDto {
     pub repo: String,
     /// The parent epic's id — the parent edge of the tree (§5.1).
     pub epic: String,
+    /// The id of the wave this task belongs to (D32), or null — at most one, a grouping field and not an edge.
+    pub wave: Option<String>,
     /// What kind of work this records: task, gate, finding or debt.
     pub kind: TaskKindDto,
     /// Short human title.
@@ -426,6 +428,7 @@ impl From<&Task> for TaskDto {
             id: task.id.to_string(),
             repo: task.repo.to_string(),
             epic: task.epic.to_string(),
+            wave: task.wave.as_ref().map(ToString::to_string),
             kind: task.kind.into(),
             title: task.title.clone(),
             body: task.body.clone(),
@@ -504,6 +507,36 @@ impl From<&Epic> for EpicDto {
             description: epic.description.clone(),
             status: epic.status.into(),
             references: epic.references.iter().map(ReferenceDto::from).collect(),
+        }
+    }
+}
+
+/// The wire mirror of a wave node (§3, D32): every field, in the domain's declaration order — a wave carries no timestamps.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub(crate) struct WaveDto {
+    /// The wave's id, e.g. `camera:W2`.
+    pub id: String,
+    /// The slug of the repository this wave belongs to.
+    pub repo: String,
+    /// Short human title.
+    pub title: String,
+    /// Longer prose description.
+    pub description: String,
+    /// Descriptive lifecycle status: open, in_work, blocked, deferred, closed or wontfix — never a gate on task actionability.
+    pub status: StatusDto,
+    /// External references (D10), canonically sorted by (kind, target, note).
+    pub references: Vec<ReferenceDto>,
+}
+
+impl From<&Wave> for WaveDto {
+    fn from(wave: &Wave) -> Self {
+        Self {
+            id: wave.id.to_string(),
+            repo: wave.repo.to_string(),
+            title: wave.title.clone(),
+            description: wave.description.clone(),
+            status: wave.status.into(),
+            references: wave.references.iter().map(ReferenceDto::from).collect(),
         }
     }
 }

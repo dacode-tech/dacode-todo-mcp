@@ -9,15 +9,17 @@
 //! answers with the new state (§6's frame — a client never needs a
 //! read-after-write round trip).
 //!
-//! Three files since U78's file-size split, the render tree's family
+//! Four files since U78's file-size split, the render tree's family
 //! shape: this one is the cluster's home — the shared conversion
 //! helpers, the epic and task families (the task pair carrying §15's
 //! closure routing); `decisions` the decision pair, `docs` the doc
-//! trio, each with its own router merged into the server's one map
-//! (state.rs's `merged_router` — the split is wire-invisible).
+//! trio, `waves` the wave trio, each with its own router merged into
+//! the server's one map (state.rs's `merged_router` — the split is
+//! wire-invisible).
 //!
-//! This module is over the 600-line target: the split is the task pair
-//! into `nodes/tasks.rs`, the decisions/docs family shape.
+//! This module is over the 600-line target by recorded exception
+//! (board §5/U111): the split is the task pair into `nodes/tasks.rs`,
+//! the decisions/docs family shape.
 //!
 //! # The clock
 //!
@@ -121,6 +123,7 @@
 
 mod decisions;
 mod docs;
+mod waves;
 
 use std::str::FromStr;
 
@@ -131,7 +134,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer};
 use todo_domain::{
     Date, EpicDraft, EpicId, Priority, Reference, ReferenceKind, References, Size, Status,
-    TaskDraft, TaskId, TaskKind, ValueError,
+    TaskDraft, TaskId, TaskKind, ValueError, WaveId,
 };
 
 use todo_store::{EpicPatch, TaskPatch};
@@ -221,6 +224,19 @@ fn until_of(value: &Option<Option<String>>) -> Result<Option<Option<Date>>, Tool
         .map_err(ToolError::from)
 }
 
+/// The three-state `wave` parameter: absent untouched, `null` clears, a
+/// value is parsed (a malformed id is `invalid`). Existence is the
+/// store's own `unknown_id` — the domain is the validation authority, so
+/// the wire does not re-read the graph and cannot change error
+/// precedence.
+fn wave_of(value: &Option<Option<String>>) -> Result<Option<Option<WaveId>>, ToolError> {
+    match value {
+        None => Ok(None),
+        Some(None) => Ok(Some(None)),
+        Some(Some(raw)) => Ok(Some(Some(parse_value::<WaveId>(raw)?))),
+    }
+}
+
 // =================================================================
 // The add params — the domain drafts, wire-typed
 // =================================================================
@@ -249,6 +265,8 @@ pub(crate) struct TaskAddParams {
     pub repo: Option<String>,
     /// The parent epic's id, e.g. `camera:E1` — the tree edge (§5.1); an epic the graph does not hold is `unknown_id`.
     pub epic: String,
+    /// The optional wave this task belongs to (D32), e.g. `camera:W2` — one wave at most; a wave the graph does not hold is `unknown_id`.
+    pub wave: Option<String>,
     /// What kind of work this records: task, gate, finding or debt.
     pub kind: TaskKindDto,
     /// Short human title.
@@ -330,6 +348,9 @@ pub(crate) struct TaskUpdateParams {
     pub until: Option<Option<String>>,
     /// A new parent epic — a reparenting, checked like one (§5.1); absent leaves the task where it is.
     pub epic: Option<String>,
+    /// The task's wave membership (D32); absent leaves it untouched, `null` clears it, a value sets it — the wave must exist in this repo.
+    #[serde(default, deserialize_with = "double_option")]
+    pub wave: Option<Option<String>>,
     /// The actual size reported at the closure call (§15): s, m, l or xl — meaningful only when the patch closes the task (status `closed`) on a rewards-enabled root, where it rides the store's grant path; absent falls to the config's default bucket, and every other patch ignores it.
     pub actual_size: Option<SizeDto>,
 }
@@ -384,6 +405,11 @@ fn answer_task_add(
 ) -> Result<TaskDto, ToolError> {
     let slug = repo_of(state, params.repo.as_deref())?;
     let epic = parse_value::<EpicId>(&params.epic)?;
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
     let references = references_of(params.references.as_deref().unwrap_or(&[]))?;
     let until = params
         .until
@@ -392,7 +418,7 @@ fn answer_task_add(
         .transpose()
         .map_err(ToolError::from)?;
     let draft = TaskDraft {
-        wave: None,
+        wave,
         epic,
         kind: TaskKind::from(params.kind),
         title: params.title.clone(),
@@ -435,8 +461,9 @@ fn answer_task_update(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
+    let wave = wave_of(&params.wave)?;
     let patch = TaskPatch {
-        wave: None,
+        wave,
         title: params.title.clone(),
         body: params.body.clone(),
         kind: params.kind.map(TaskKind::from),
@@ -878,6 +905,7 @@ mod tests {
         let params = TaskAddParams {
             repo: Some(slug.to_string()),
             epic: epic.id.to_string(),
+            wave: None,
             kind: TaskKindDto::Task,
             title: "one more".to_owned(),
             body: String::new(),

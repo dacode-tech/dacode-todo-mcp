@@ -225,7 +225,7 @@ fn closed_expected(
         None => "null".to_owned(),
     };
     let mut expected = format!(
-        r#"{{"id":"fixture:U{n}","repo":"fixture","epic":"{epic}","kind":"task","title":"{title}","body":"","status":"closed","verify":"cargo test -p fixture","evidence":"the closure evidence","note":null,"references":[],"priority":{priority},"until":null,"created":"{}","updated":"{updated}""#,
+        r#"{{"id":"fixture:U{n}","repo":"fixture","epic":"{epic}","wave":null,"kind":"task","title":"{title}","body":"","status":"closed","verify":"cargo test -p fixture","evidence":"the closure evidence","note":null,"references":[],"priority":{priority},"until":null,"created":"{}","updated":"{updated}""#,
         created_at(n as u64)
     );
     if let Some(reward) = reward {
@@ -856,7 +856,7 @@ fn the_estimate_rides_creation_and_is_write_only() {
             response,
             id,
             &format!(
-                r#"{{"id":"fixture:U{number}","repo":"fixture","epic":"fixture:E2","kind":"task","title":"{title}","body":"","status":"open","verify":"cargo test -p fixture","evidence":null,"note":null,"references":[],"priority":null,"until":null,"created":"{stamp}","updated":"{stamp}"}}"#
+                r#"{{"id":"fixture:U{number}","repo":"fixture","epic":"fixture:E2","wave":null,"kind":"task","title":"{title}","body":"","status":"open","verify":"cargo test -p fixture","evidence":null,"note":null,"references":[],"priority":null,"until":null,"created":"{stamp}","updated":"{stamp}"}}"#
             ),
         );
     }

@@ -18,9 +18,9 @@
 //! burned number is exactly what an inspector needs to see — an id gap
 //! after an epic-delete cascade reads like damage unless the counter
 //! says the number was issued and burned (§3: counters only move up).
-//! The mirror follows the store's own DTO precedent: four named fields,
-//! never a tuple (`_rust.md`'s house rule for a persisted-or-pinned
-//! schema).
+//! The mirror follows the store's own DTO precedent: named fields per
+//! kind, never a tuple (`_rust.md`'s house rule for a
+//! persisted-or-pinned schema).
 //!
 //! `relates` keeps the snapshot document's two-element-array spelling —
 //! the format's one positional shape, which U12 kept there for byte
@@ -31,10 +31,10 @@
 //! to resolve unilaterally.
 //!
 //! Order comes from the graph's accessors, which are already total orders
-//! (`epics()`/`tasks()`/`decisions()`/`docs()` are `BTreeMap` values,
+//! (`epics()`/`tasks()`/`decisions()`/`docs()`/`waves()` are `BTreeMap` values,
 //! `blocks_edges()` and `relates_pairs()` are documented orders), so the
 //! document is deterministic by construction (§8) and
-//! `tests/golden/dump.v1.golden` pins it. Field order *is* byte order
+//! `tests/golden/dump.v3.golden` pins it. Field order *is* byte order
 //! (the codec's contract); serialization goes through
 //! [`todo_store::to_bytes`] — the engine stays sealed in the store, and
 //! there is no `--pretty` because canonical is the only shape (U14).
@@ -43,7 +43,7 @@ use std::io::Write;
 use std::process::ExitCode;
 
 use serde::{Deserialize, Serialize};
-use todo_domain::{Counters, Decision, Doc, Epic, Graph, Repo, Task, TaskId};
+use todo_domain::{Counters, Decision, Doc, Epic, Graph, Repo, Task, TaskId, Wave};
 use todo_store::{BlocksEdgeDto, DataRoot, Store, StoreError, to_bytes};
 
 use super::{EXIT_OK, store_refused};
@@ -72,6 +72,8 @@ pub struct Dump {
     pub decisions: Vec<Decision>,
     /// Every doc, ascending by id.
     pub docs: Vec<Doc>,
+    /// Every wave, ascending by id (D32).
+    pub waves: Vec<Wave>,
     /// Every `blocks` edge in [`Graph::blocks_edges`]' total order, in the
     /// log's own edge spelling.
     pub blocks: Vec<BlocksEdgeDto>,
@@ -81,10 +83,11 @@ pub struct Dump {
     pub relates: Vec<(TaskId, TaskId)>,
 }
 
-/// The §3 counters as four named fields — the inspector-side mirror of
-/// the domain's serde-free [`Counters`], shaped exactly like the store's
-/// own snapshot DTO so the two documents read alike. Named per kind so a
-/// transposition cannot ride a positional shape into the golden.
+/// The §3 counters as named fields per kind — the inspector-side mirror
+/// of the domain's serde-free [`Counters`], shaped exactly like the
+/// store's own snapshot DTO so the two documents read alike. Named per
+/// kind so a transposition cannot ride a positional shape into the
+/// golden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CountersDto {
@@ -96,6 +99,8 @@ pub struct CountersDto {
     pub decision: u64,
     /// The highest doc number issued.
     pub doc: u64,
+    /// The highest wave number issued (D32).
+    pub wave: u64,
 }
 
 impl From<Counters> for CountersDto {
@@ -105,6 +110,7 @@ impl From<Counters> for CountersDto {
             task: counters.task(),
             decision: counters.decision(),
             doc: counters.doc(),
+            wave: counters.wave(),
         }
     }
 }
@@ -121,6 +127,7 @@ impl Dump {
             tasks: graph.tasks().cloned().collect(),
             decisions: graph.decisions().cloned().collect(),
             docs: graph.docs().cloned().collect(),
+            waves: graph.waves().cloned().collect(),
             blocks: graph.blocks_edges().into_iter().map(Into::into).collect(),
             relates: graph.relates_pairs(),
         }

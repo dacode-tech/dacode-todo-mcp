@@ -426,6 +426,33 @@ fn wave_membership_moves_only_by_explicit_update() {
     );
 }
 
+#[test]
+fn task_list_rows_carry_the_wave_membership() {
+    // The row payload is the signed text (§6, D32): the task, its
+    // blockers, its priority and its wave — read off the node after
+    // the filter chose the row.
+    let (graph, w1, _) = wave_world();
+    let rows = graph
+        .task_list(&TaskFilter {
+            wave: Some(w1.clone()),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.task.clone()).collect::<Vec<_>>(),
+        vec![task_id(1), task_id(2), task_id(4), task_id(6)]
+    );
+    assert!(rows.iter().all(|row| row.wave.as_ref() == Some(&w1)));
+    let all = graph.task_list(&TaskFilter::default()).unwrap();
+    assert_eq!(
+        all.iter()
+            .find(|row| row.task == task_id(5))
+            .and_then(|row| row.wave.clone()),
+        None,
+        "a task outside every wave carries null"
+    );
+}
+
 // ---------------------------------------------------------------------
 // The wave-scoped summary (§6's D16 arithmetic, D32).
 // ---------------------------------------------------------------------
@@ -478,6 +505,41 @@ fn wave_summary_counts_members_their_epics_and_their_gates() {
     assert_eq!(counts_total(&w2_summary.tasks), 1);
     assert_eq!(counts_total(&w2_summary.epics), 1);
     assert_eq!(counts_total_decision(&w2_summary.decisions), 1);
+
+    // The wave scope's gate set (D32) is the same rule the summary
+    // counts: the member epics' and member tasks' decisions, ascending.
+    assert_eq!(
+        graph.gating_decisions_of_wave(&w1, None).unwrap(),
+        vec![decision_id(1), decision_id(2)]
+    );
+    assert_eq!(
+        graph
+            .gating_decisions_of_wave(&w1, Some(&epic_id(1)))
+            .unwrap(),
+        vec![decision_id(1), decision_id(2)],
+        "the explicit epic's own gates join the member tasks'"
+    );
+    assert_eq!(
+        graph.gating_decisions_of_wave(&w2, None).unwrap(),
+        vec![decision_id(2)],
+        "D1 gates a task outside W2, so only the epic gate counts"
+    );
+    assert_eq!(
+        graph
+            .gating_decisions_of_wave(&wave_id(9), None)
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "unknown_id"
+    );
+    assert_eq!(
+        graph
+            .gating_decisions_of_wave(&w1, Some(&epic_id(9)))
+            .unwrap_err()
+            .code()
+            .as_str(),
+        "unknown_id"
+    );
 
     // The repo scope is unchanged: every epic, task, decision and doc.
     let repo = graph.status_summary(None).unwrap();

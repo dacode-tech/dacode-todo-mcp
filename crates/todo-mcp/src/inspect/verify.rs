@@ -113,6 +113,7 @@ fn opened_report(root: &DataRoot, slug: &RepoSlug, graph: &Graph) -> Result<Stri
          tasks: {}\n\
          decisions: {}\n\
          docs: {}\n\
+         waves: {}\n\
          blocks: {}\n\
          relates: {}\n\
          log_bytes: {log_bytes}\n\
@@ -122,6 +123,7 @@ fn opened_report(root: &DataRoot, slug: &RepoSlug, graph: &Graph) -> Result<Stri
         graph.tasks().count(),
         graph.decisions().count(),
         graph.docs().count(),
+        graph.waves().count(),
         graph.blocks_edges().len(),
         graph.relates_pairs().len(),
     ))

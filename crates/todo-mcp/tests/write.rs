@@ -14,7 +14,8 @@
 //! `write/nodes.rs` holds the node-CRUD cluster's tests,
 //! `write/edges.rs` the edge cluster's, `write/rewards.rs` the
 //! rewards surface's (U62 — its own fixture, because the shared
-//! fixture must stay configless: its goldens pin the inert root), and
+//! fixture must stay configless: its goldens pin the inert root),
+//! `write/waves.rs` the wave family's and the task wave field's, and
 //! later clusters add sibling files under `write/` — no `mod.rs` in
 //! the directory (P-LIVE-004). Every test lists as
 //! `write::nodes::…` / `write::edges::…` / `write::rewards::…` so
@@ -43,6 +44,7 @@ mod write {
     mod edges;
     mod nodes;
     mod rewards;
+    mod waves;
 }
 
 // The write target's own helper, shared by both suites and compiled

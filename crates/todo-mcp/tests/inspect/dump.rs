@@ -85,6 +85,20 @@ fn the_dump_parses_back_through_the_store_codec() {
     let store = root.open(&camera_slug()).unwrap();
     let in_memory = Dump::from_graph(store.graph());
     assert_eq!(parsed, in_memory, "the bytes are the graph");
+    // The wave node and its counter are in the document (D32), and U1's
+    // membership is on the task — the reviewers' dump audit.
+    assert_eq!(parsed.waves.len(), 1);
+    assert_eq!(parsed.waves[0].id.to_string(), "camera:W1");
+    assert_eq!(parsed.counters.wave, 1);
+    assert_eq!(
+        parsed
+            .tasks
+            .iter()
+            .find(|task| task.id.to_string() == "camera:U1")
+            .and_then(|task| task.wave.as_ref())
+            .map(ToString::to_string),
+        Some("camera:W1".to_owned())
+    );
     // And the lib target's own serialization is the binary's stdout,
     // byte for byte — the two halves cannot drift.
     assert_eq!(in_memory.to_line().unwrap(), run.stdout.as_bytes());

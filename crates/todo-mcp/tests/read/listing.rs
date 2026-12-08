@@ -28,8 +28,9 @@ use crate::common::{assert_carrier, assert_golden, call, drive, fixture, structu
 
 /// `task_list`'s request order: the repo scope, the two epic scopes,
 /// each value filter alone, the combined and the contradictory
-/// combinations, an unknown repo, an unknown epic, a malformed epic
-/// id, a malformed slug, an unknown argument field.
+/// combinations, the wave filter alone and with an epic (AND), an
+/// unknown repo, an unknown epic, an unknown wave, malformed ids and
+/// slug, an unknown argument field.
 fn task_list_requests() -> Vec<String> {
     vec![
         call(2, "task_list", r#"{"repo":"fixture"}"#),
@@ -50,11 +51,20 @@ fn task_list_requests() -> Vec<String> {
             "task_list",
             r#"{"repo":"fixture","status":"closed","ready":true}"#,
         ),
-        call(12, "task_list", r#"{"repo":"nosuch"}"#),
-        call(13, "task_list", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
-        call(14, "task_list", r#"{"repo":"fixture","epic":"fixture:U1"}"#),
-        call(15, "task_list", r#"{"repo":"Bad!"}"#),
-        call(16, "task_list", r#"{"repo":"fixture","statuz":"open"}"#),
+        call(12, "task_list", r#"{"repo":"fixture","wave":"fixture:W1"}"#),
+        call(
+            13,
+            "task_list",
+            r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+        ),
+        call(14, "task_list", r#"{"repo":"nosuch"}"#),
+        call(15, "task_list", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
+        call(16, "task_list", r#"{"repo":"fixture","wave":"fixture:W9"}"#),
+        call(17, "task_list", r#"{"repo":"fixture","wave":"alpha:W1"}"#),
+        call(18, "task_list", r#"{"repo":"fixture","epic":"fixture:U1"}"#),
+        call(19, "task_list", r#"{"repo":"fixture","wave":"fixture:E1"}"#),
+        call(20, "task_list", r#"{"repo":"Bad!"}"#),
+        call(21, "task_list", r#"{"repo":"fixture","statuz":"open"}"#),
     ]
 }
 
@@ -97,21 +107,31 @@ fn doc_list_requests() -> Vec<String> {
 }
 
 /// `graph_show`'s request order: the all-repos scope, the repo scope,
-/// the epic scope in its derived-repo form, an unknown repo, a
-/// cross-repo epic under an explicit repo, an unknown epic, a
-/// malformed epic id, a malformed slug, an unknown argument field.
+/// the epic scope in its derived-repo form, the wave scope alone and
+/// with an epic, an unknown repo, a cross-repo epic under an explicit
+/// repo, an unknown epic, an unknown/cross-repo wave, malformed ids
+/// and slug, an unknown argument field.
 fn graph_show_requests() -> Vec<String> {
     vec![
         call(2, "graph_show", r#"{}"#),
         call(3, "graph_show", r#"{"repo":"fixture"}"#),
         call(4, "graph_show", r#"{"epic":"fixture:E1"}"#),
-        call(5, "graph_show", r#"{"repo":"nosuch"}"#),
-        call(6, "graph_show", r#"{"repo":"fixture","epic":"alpha:E1"}"#),
-        call(7, "graph_show", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
-        call(8, "graph_show", r#"{"epic":"fixture:U1"}"#),
-        call(9, "graph_show", r#"{"repo":"Bad!"}"#),
+        call(5, "graph_show", r#"{"wave":"fixture:W1"}"#),
         call(
-            10,
+            6,
+            "graph_show",
+            r#"{"epic":"fixture:E1","wave":"fixture:W1"}"#,
+        ),
+        call(7, "graph_show", r#"{"repo":"nosuch"}"#),
+        call(8, "graph_show", r#"{"repo":"fixture","epic":"alpha:E1"}"#),
+        call(9, "graph_show", r#"{"repo":"fixture","epic":"fixture:E9"}"#),
+        call(10, "graph_show", r#"{"wave":"fixture:W9"}"#),
+        call(11, "graph_show", r#"{"repo":"fixture","wave":"alpha:W1"}"#),
+        call(12, "graph_show", r#"{"epic":"fixture:U1"}"#),
+        call(13, "graph_show", r#"{"wave":"fixture:E1"}"#),
+        call(14, "graph_show", r#"{"repo":"Bad!"}"#),
+        call(
+            15,
             "graph_show",
             r#"{"repo":"fixture","epik":"fixture:E1"}"#,
         ),
@@ -193,6 +213,18 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
             call(6, "doc_list", r#"{"repo":"fixture"}"#),
             call(7, "graph_show", r#"{"repo":"fixture"}"#),
             call(8, "graph_show", r#"{"epic":"fixture:E1"}"#),
+            call(9, "task_list", r#"{"repo":"fixture","wave":"fixture:W1"}"#),
+            call(
+                10,
+                "task_list",
+                r#"{"repo":"fixture","epic":"fixture:E1","wave":"fixture:W1"}"#,
+            ),
+            call(11, "graph_show", r#"{"wave":"fixture:W1"}"#),
+            call(
+                12,
+                "graph_show",
+                r#"{"epic":"fixture:E1","wave":"fixture:W1"}"#,
+            ),
         ],
     );
     // The drive's server has exited, so its locks are released and the
@@ -202,14 +234,30 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
         .unwrap();
     let graph = store.graph();
 
-    // task_list: the repo scope and the epic scope, field-for-field
-    // including every blocker's status and the two-run order.
+    // task_list: the repo scope, the epic scope, and the wave scope
+    // alone and with an epic (AND), field-for-field including every
+    // blocker's status and the two-run order.
     for (response, filter) in [
         (&driven.responses[0], TaskFilter::default()),
         (
             &driven.responses[1],
             TaskFilter {
                 epic: Some("fixture:E1".parse().unwrap()),
+                ..Default::default()
+            },
+        ),
+        (
+            &driven.responses[7],
+            TaskFilter {
+                wave: Some("fixture:W1".parse().unwrap()),
+                ..Default::default()
+            },
+        ),
+        (
+            &driven.responses[8],
+            TaskFilter {
+                epic: Some("fixture:E1".parse().unwrap()),
+                wave: Some("fixture:W1".parse().unwrap()),
                 ..Default::default()
             },
         ),
@@ -288,6 +336,79 @@ fn the_wire_agrees_with_the_domain_over_the_same_fixture() {
     let expected: Vec<String> = gates.iter().map(ToString::to_string).collect();
     assert_eq!(wire_ids, expected);
     assert_eq!(dump["docs"], json!([]));
+
+    // graph_show, wave scope: the wave node, its members grouped under
+    // their epics, and the decisions gating them — no docs; the wave is
+    // a grouping, but its members' gates travel with it.
+    let wire = structured(&driven.responses[9]);
+    let dump = &wire["repos"].as_array().expect("the repos array")[0];
+    assert_eq!(dump["waves"].as_array().expect("the waves").len(), 1);
+    assert_eq!(dump["waves"][0]["id"], json!("fixture:W1"));
+    // The gating decisions parity: D1 gates E1 (a member epic) and U3
+    // (a non-member task), so the node is present — the member rows'
+    // blocked_by ids never dangle.
+    let decision_ids: Vec<&str> = dump["decisions"]
+        .as_array()
+        .expect("the gate set")
+        .iter()
+        .map(|node| node["id"].as_str().expect("a decision id"))
+        .collect();
+    assert_eq!(decision_ids, ["fixture:D1"]);
+    assert_eq!(dump["docs"], json!([]));
+    let groups = dump["epics"].as_array().expect("the epic groups");
+    let group_ids: Vec<&str> = groups
+        .iter()
+        .map(|group| group["id"].as_str().expect("an epic id"))
+        .collect();
+    assert_eq!(group_ids, ["fixture:E1", "fixture:E2"]);
+    for group in groups {
+        let epic: EpicId = group["id"].as_str().unwrap().parse().unwrap();
+        let order = graph
+            .canonical_order_of_epic(&epic)
+            .unwrap()
+            .into_iter()
+            .filter(|id| {
+                graph.task(id).is_some_and(|task| {
+                    task.wave
+                        .as_ref()
+                        .is_some_and(|w| w.to_string() == "fixture:W1")
+                })
+            })
+            .collect::<Vec<_>>();
+        let wire_ids: Vec<&str> = group["tasks"]
+            .as_array()
+            .expect("the group's tasks")
+            .iter()
+            .map(|task| task["id"].as_str().expect("a task id"))
+            .collect();
+        let expected: Vec<String> = order.iter().map(ToString::to_string).collect();
+        assert_eq!(wire_ids, expected);
+        for (task, id) in group["tasks"].as_array().unwrap().iter().zip(&order) {
+            assert_task_node(task, graph, id);
+        }
+    }
+
+    // graph_show, epic + wave: the wave's members in that one epic.
+    let wire = structured(&driven.responses[10]);
+    let dump = &wire["repos"].as_array().expect("the repos array")[0];
+    assert_eq!(dump["waves"][0]["id"], json!("fixture:W1"));
+    let decision_ids: Vec<&str> = dump["decisions"]
+        .as_array()
+        .expect("the gate set")
+        .iter()
+        .map(|node| node["id"].as_str().expect("a decision id"))
+        .collect();
+    assert_eq!(decision_ids, ["fixture:D1"]);
+    let groups = dump["epics"].as_array().expect("the epic groups");
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0]["id"], json!("fixture:E1"));
+    let wire_ids: Vec<&str> = groups[0]["tasks"]
+        .as_array()
+        .expect("the group's tasks")
+        .iter()
+        .map(|task| task["id"].as_str().expect("a task id"))
+        .collect();
+    assert_eq!(wire_ids, ["fixture:U1"]);
 }
 
 // =================================================================
@@ -762,6 +883,10 @@ fn assert_task_rows(wire: &Value, answer: &[TaskRow]) {
             row["priority"],
             json!(expected.priority.map(|p| p.as_str()))
         );
+        assert_eq!(
+            row["wave"],
+            json!(expected.wave.as_ref().map(ToString::to_string))
+        );
     }
 }
 
@@ -829,6 +954,12 @@ fn assert_dump(dump: &Value, graph: &Graph) {
     for (node, id) in docs.iter().zip(&expected_docs) {
         assert_eq!(node["id"], json!(id.to_string()));
     }
+    let waves = dump["waves"].as_array().expect("the waves");
+    let expected_waves: Vec<String> = graph.waves().map(|wave| wave.id.to_string()).collect();
+    assert_eq!(waves.len(), expected_waves.len());
+    for (node, id) in waves.iter().zip(&expected_waves) {
+        assert_eq!(node["id"], json!(id));
+    }
 }
 
 /// Asserts one wire epic group against the domain: the epic id, the
@@ -855,6 +986,15 @@ fn assert_group(group: &Value, graph: &Graph, epic: &EpicId) {
 /// `relates`.
 fn assert_task_node(task: &Value, graph: &Graph, id: &TaskId) {
     assert_eq!(task["id"], json!(id.to_string()));
+    assert_eq!(
+        task["wave"],
+        json!(
+            graph
+                .task(id)
+                .and_then(|task| task.wave.as_ref())
+                .map(ToString::to_string)
+        )
+    );
     let blocked_by: Vec<String> = graph
         .blockers_of(id)
         .into_iter()

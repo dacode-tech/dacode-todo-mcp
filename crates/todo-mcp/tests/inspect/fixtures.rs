@@ -28,7 +28,7 @@ use tempfile::TempDir;
 use todo_domain::{
     BlocksEdge, Confidence, Date, DecisionDraft, DecisionStatus, DocDraft, EpicDraft, EpicId,
     Priority, Reference, ReferenceKind, References, Repo, RepoSlug, Status, TaskDraft, TaskId,
-    TaskKind, Timestamp,
+    TaskKind, Timestamp, WaveDraft,
 };
 use todo_store::{DataRoot, JsonlStore, Store, TaskPatch};
 
@@ -163,6 +163,9 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
     let e1 = store
         .add_epic(golden_epic_draft(), at("2026-09-25T08:05:00Z"))
         .unwrap();
+    let wave = store
+        .add_wave(golden_wave_draft(), at("2026-09-25T08:08:00Z"))
+        .unwrap();
     let d1 = store
         .add_decision(
             decision_draft("Which encoder profile"),
@@ -179,6 +182,16 @@ pub(super) fn build_golden_store(root: &DataRoot) -> JsonlStore {
         .add_task(
             task_draft(&e1.id, "Bring up the sensor"),
             at("2026-09-25T09:00:00Z"),
+        )
+        .unwrap();
+    store
+        .update_task(
+            u1.id.clone(),
+            at("2026-09-25T09:05:00Z"),
+            TaskPatch {
+                wave: Some(Some(wave.id.clone())),
+                ..TaskPatch::default()
+            },
         )
         .unwrap();
     let u2 = store
@@ -291,6 +304,9 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
     let e1 = store
         .add_epic(golden_epic_draft(), at("2026-09-25T08:05:00Z"))
         .unwrap();
+    let wave = store
+        .add_wave(golden_wave_draft(), at("2026-09-25T08:08:00Z"))
+        .unwrap();
     store
         .add_doc(
             doc_draft("Sensor bring-up notes"),
@@ -301,6 +317,16 @@ pub(super) fn build_golden_store_reordered(root: &DataRoot) -> JsonlStore {
         .add_task(
             task_draft(&e1.id, "Bring up the sensor"),
             at("2026-09-25T09:00:00Z"),
+        )
+        .unwrap();
+    store
+        .update_task(
+            u1.id.clone(),
+            at("2026-09-25T09:05:00Z"),
+            TaskPatch {
+                wave: Some(Some(wave.id.clone())),
+                ..TaskPatch::default()
+            },
         )
         .unwrap();
     let u2 = store
@@ -419,6 +445,21 @@ fn golden_epic_draft() -> EpicDraft {
         description: "Everything from capture to encoding.".to_owned(),
         references,
         ..epic_draft("Ship the sensor pipeline")
+    }
+}
+
+/// The golden world's wave: one reference, so the dump pins the wave
+/// node's every field (D32).
+fn golden_wave_draft() -> WaveDraft {
+    let mut references = References::new();
+    references
+        .insert(reference(ReferenceKind::Tracker, "LANE-1", None))
+        .unwrap();
+    WaveDraft {
+        title: "Sensor lane".to_owned(),
+        description: "Sensor bring-up and muxing side by side.".to_owned(),
+        status: Status::InWork,
+        references,
     }
 }
 

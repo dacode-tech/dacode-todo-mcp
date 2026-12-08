@@ -930,8 +930,9 @@ fn naive_rows(graph: &Graph, epic: Option<&EpicId>) -> Vec<TaskRow> {
             let priority = graph.task(&id).and_then(|node| node.priority);
             TaskRow {
                 blocked_by: naive_blockers(graph, &id),
-                task: id,
                 priority,
+                wave: graph.task(&id).and_then(|task| task.wave.clone()),
+                task: id,
             }
         })
         .collect()

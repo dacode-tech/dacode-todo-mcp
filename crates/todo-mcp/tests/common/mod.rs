@@ -50,6 +50,7 @@ use todo_domain::EpicId;
 use todo_domain::{
     BlocksEdge, Confidence, Date, DecisionDraft, DecisionStatus, DocDraft, EpicDraft, Priority,
     Reference, ReferenceKind, References, Repo, RepoSlug, Status, TaskDraft, TaskKind, Timestamp,
+    WaveDraft,
 };
 use todo_store::{DataRoot, Store};
 
@@ -360,6 +361,32 @@ fn build_fixture(root: &DataRoot) {
         )
         .expect("E2 lands");
 
+    // Two waves: W1 spans E1 and E2 (U1 and U9), W2 is E2's lane (U10)
+    // — the cross-epic grouping D32 signs, and the fixture every wave
+    // scope and field reads from.
+    let wave_one = store
+        .add_wave(
+            WaveDraft {
+                title: "Sensor lane".to_owned(),
+                description: "Bring-up and the runway side by side.".to_owned(),
+                status: Status::InWork,
+                references: References::new(),
+            },
+            ts("2026-10-01T08:03:30Z"),
+        )
+        .expect("W1 lands");
+    let wave_two = store
+        .add_wave(
+            WaveDraft {
+                title: "Runway lane".to_owned(),
+                description: "The runway's own lane.".to_owned(),
+                status: Status::Open,
+                references: References::new(),
+            },
+            ts("2026-10-01T08:03:45Z"),
+        )
+        .expect("W2 lands");
+
     // D1 gates the epic AND U3 directly — the dedup case: a task gated
     // by the same decision both ways lists it once, in the own-edges
     // run. D2 gates U2, whose epic D1 also gates — the two-run order:
@@ -460,7 +487,7 @@ fn build_fixture(root: &DataRoot) {
     let u1 = store
         .add_task(
             TaskDraft {
-                wave: None,
+                wave: Some(wave_one.id.clone()),
                 references: u1_references,
                 priority: Some(Priority::High),
                 until: Some(Date::parse("2026-10-15").expect("a valid date")),
@@ -562,7 +589,7 @@ fn build_fixture(root: &DataRoot) {
     let u9 = store
         .add_task(
             TaskDraft {
-                wave: None,
+                wave: Some(wave_one.id.clone()),
                 priority: Some(Priority::High),
                 ..draft(&runway.id, "Land the runway", TaskKind::Debt, Status::Open)
             },
@@ -572,7 +599,7 @@ fn build_fixture(root: &DataRoot) {
     let u10 = store
         .add_task(
             TaskDraft {
-                wave: None,
+                wave: Some(wave_two.id.clone()),
                 priority: Some(Priority::Medium),
                 ..draft(
                     &runway.id,

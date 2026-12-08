@@ -32,9 +32,11 @@
 //! field would demote §6.1's own example into one). `limit` defaults
 //! to 10 here — §5.2's default is the wire's, and the domain always
 //! sees an explicit limit. `epic` and `task` both given on
-//! `next_items` is `invalid` ("mutually exclusive scopes"): the
-//! alternative — silent precedence — is the markdown-board failure
-//! mode this project exists to remove.
+//! `next_items` rejects `epic`+`task` and `wave`+`task` as `invalid`
+//! ("mutually exclusive scopes"): the alternative — silent precedence —
+//! is the markdown-board failure mode this project exists to remove.
+//! `epic` and `wave` AND when both are given; each scope's unknown id
+//! is `unknown_id` (D32).
 //!
 //! # The failure arm
 //!
@@ -56,7 +58,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use todo_domain::{
     BlockEnd, DecisionCounts, DecisionId, DomainError, EpicId, NextItem, NextItems, NextTask,
-    OpenTotals, StatusCounts, StatusSummary, TaskId, ValueError,
+    OpenTotals, StatusCounts, StatusSummary, TaskId, ValueError, WaveId,
 };
 
 use crate::dto::{DecisionDto, DeferredDto, PriorityDto, TaskDto};
@@ -79,6 +81,8 @@ pub(crate) struct NextTaskParams {
     pub repo: Option<String>,
     /// The optional epic filter (§6): the scope becomes that epic's tasks, e.g. `camera:E1`.
     pub epic: Option<String>,
+    /// The optional wave filter (D32): the scope becomes that wave's member tasks; with `epic` also given, both AND.
+    pub wave: Option<String>,
 }
 
 /// `next_items`'s parameters (§5.2): the repository, an optional epic
@@ -88,9 +92,11 @@ pub(crate) struct NextTaskParams {
 pub(crate) struct NextItemsParams {
     /// The repository's stable slug key (§7): ASCII lowercase segments joined by single hyphens; the repo whose graph is queried; absent means the configured default repo; an explicit value always wins.
     pub repo: Option<String>,
-    /// The optional epic filter (§6): the scope becomes that epic's actionable tasks; mutually exclusive with `task`.
+    /// The optional epic filter (§6): the scope becomes that epic's actionable tasks; mutually exclusive with `task`, ANDed with `wave`.
     pub epic: Option<String>,
-    /// The optional task scope (§5.2): the batch becomes that task's transitive dependents, each marked actionable or held; mutually exclusive with `epic`.
+    /// The optional wave filter (D32): the scope becomes that wave's actionable members; with `epic` also given, both AND; mutually exclusive with `task`.
+    pub wave: Option<String>,
+    /// The optional task scope (§5.2): the batch becomes that task's transitive dependents, each marked actionable or held; mutually exclusive with `epic` and `wave`.
     pub task: Option<String>,
     /// How many rows the batch holds at most (§5.2); absent means 10.
     #[schemars(schema_with = "crate::schema::optional_u64")]
@@ -106,6 +112,8 @@ pub(crate) struct StatusSummaryParams {
     pub repo: Option<String>,
     /// The optional epic filter (§6): the scope becomes that epic, its tasks and the decisions gating them.
     pub epic: Option<String>,
+    /// The optional wave filter (D32): the scope becomes that wave's members, their epics and their gating decisions; with `epic` also given, both AND.
+    pub wave: Option<String>,
 }
 
 /// `task_show`'s parameters (§6): the repository and the task to show.
@@ -341,10 +349,15 @@ fn answer_next_task(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
     let graph = state.resolve_read(&slug)?;
     let answer = match epic.as_ref() {
-        Some(epic) => graph.graph().next_task_of_epic(epic, None)?,
-        None => graph.graph().next_task(None)?,
+        Some(epic) => graph.graph().next_task_of_epic(epic, wave.as_ref())?,
+        None => graph.graph().next_task(wave.as_ref())?,
     };
     Ok(NextTaskDto::from(answer))
 }
@@ -361,6 +374,11 @@ fn answer_next_items(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
     let task = params
         .task
         .as_deref()
@@ -371,14 +389,21 @@ fn answer_next_items(
             "epic and task are mutually exclusive scopes",
         ));
     }
+    if wave.is_some() && task.is_some() {
+        return Err(ToolError::invalid(
+            "wave and task are mutually exclusive scopes",
+        ));
+    }
     let limit = params.limit.unwrap_or(DEFAULT_LIMIT);
     let graph = state.resolve_read(&slug)?;
     let answer = if let Some(epic) = epic.as_ref() {
-        graph.graph().next_items_of_epic(epic, None, limit)?
+        graph
+            .graph()
+            .next_items_of_epic(epic, wave.as_ref(), limit)?
     } else if let Some(task) = task.as_ref() {
         graph.graph().next_items_of_task(task, limit)?
     } else {
-        graph.graph().next_items(None, limit)?
+        graph.graph().next_items(wave.as_ref(), limit)?
     };
     Ok(NextItemsDto::from(answer))
 }
@@ -394,10 +419,15 @@ fn answer_status_summary(
         .as_deref()
         .map(parse_value::<EpicId>)
         .transpose()?;
+    let wave = params
+        .wave
+        .as_deref()
+        .map(parse_value::<WaveId>)
+        .transpose()?;
     let graph = state.resolve_read(&slug)?;
     let answer = match epic.as_ref() {
-        Some(epic) => graph.graph().status_summary_of_epic(epic, None)?,
-        None => graph.graph().status_summary(None)?,
+        Some(epic) => graph.graph().status_summary_of_epic(epic, wave.as_ref())?,
+        None => graph.graph().status_summary(wave.as_ref())?,
     };
     Ok(StatusSummaryDto::from(answer))
 }

@@ -345,7 +345,7 @@ fn task_add_answers_the_new_state_and_persists() {
         &driven.responses[0],
         2,
         &format!(
-            r#"{{"id":"fixture:U22","repo":"fixture","epic":"fixture:E1","kind":"task","title":"A new task","body":"The body.","status":"open","verify":"cargo test -p fixture","evidence":null,"note":null,"references":[{{"kind":"tracker","target":"FIX-9","note":null}}],"priority":"high","until":"2026-11-01","created":"{stamp}","updated":"{stamp}"}}"#
+            r#"{{"id":"fixture:U22","repo":"fixture","epic":"fixture:E1","wave":null,"kind":"task","title":"A new task","body":"The body.","status":"open","verify":"cargo test -p fixture","evidence":null,"note":null,"references":[{{"kind":"tracker","target":"FIX-9","note":null}}],"priority":"high","until":"2026-11-01","created":"{stamp}","updated":"{stamp}"}}"#
         ),
     );
     // The discipline trio, each through the carrier. The failed adds
@@ -419,7 +419,7 @@ fn u1_expected(
     let priority = quoted(priority);
     let until = quoted(until);
     format!(
-        r#"{{"id":"fixture:U1","repo":"fixture","epic":"{epic}","kind":"task","title":{title:?},"body":"","status":"open","verify":{verify:?},"evidence":null,"note":{note},"references":[{{"kind":"tracker","target":"FIX-1","note":"the issue"}},{{"kind":"doc","target":"fixture:S1#2","note":null}}],"priority":{priority},"until":{until},"created":"2026-10-01T08:10:01.000000000Z","updated":"{updated}"}}"#
+        r#"{{"id":"fixture:U1","repo":"fixture","epic":"{epic}","wave":"fixture:W1","kind":"task","title":{title:?},"body":"","status":"open","verify":{verify:?},"evidence":null,"note":{note},"references":[{{"kind":"tracker","target":"FIX-1","note":"the issue"}},{{"kind":"doc","target":"fixture:S1#2","note":null}}],"priority":{priority},"until":{until},"created":"2026-10-01T08:10:01.000000000Z","updated":"{updated}"}}"#
     )
 }
 
