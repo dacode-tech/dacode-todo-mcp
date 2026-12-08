@@ -63,6 +63,10 @@ Rules, enforced at review:
   sibling crate. `serde` derives on domain types are the shared schema
   layer, not a boundary violation; the serializer itself (the JSON
   engine) is confined to `todo-store`.
+- `regex` (D34) is the search matcher: pure, no I/O, and confined to
+  the query logic that lives in `todo-domain`; its linear-time,
+  backtracking-free engine is the ReDoS guard. It is an external
+  dependency, not a boundary violation.
 - The storage engine does not leak above the `Store` trait: no engine
   type, engine error, or engine feature flag in `todo-domain` or
   `todo-mcp`.
@@ -82,8 +86,9 @@ iterate the registry and open per-repo stores. Lock scope: §8.
 
 ## 3. Domain Model
 
-Normative (D2, D3, D9, D10 signed 2026-10-20). Five node kinds,
-mirroring what the sibling boards already mean:
+Normative (D2, D3, D9, D10 signed 2026-10-20; D32/D33 signed
+2026-12-08). Seven node kinds, mirroring what the sibling boards
+already mean:
 
 - **Repo** — a stable slug id (the key, immutable — D3), a display
   name, a filesystem path (a mutable attribute, §7), and a
@@ -116,22 +121,40 @@ mirroring what the sibling boards already mean:
   file moves and resolve from any repo. The server never becomes the
   editor of prose bodies. A path update is an audited mutation, like
   `repo_set_path` (§7).
+- **Wave** (D32) — a repo-scoped grouping for parallel work: id, repo,
+  title, description, status, `references`; it may group tasks from
+  different epics and carries no timestamps (it mirrors an epic in
+  that respect). A task carries at most one optional `wave` reference,
+  a field and not an edge; membership is durable — a task stays a
+  member when it is blocked or closed, and changes waves only by an
+  explicit update. Wave status uses the six spellings but is
+  descriptive: no `verify`/`evidence` discipline, and a wave's status
+  never gates task actionability.
+- **Handover** (D33) — a recorded session state: id, repo, the scope
+  it belongs to (`{kind: epic|wave, id}`), the five named fields
+  `workspace`, `landed`, `next_step`, `blocked_on`, `unverified`, and
+  its creation instant. One node per recording; the latest per scope is
+  current. The fields are structured text, not a prose body, so D10's
+  rule that prose stays in git does not apply; a cross-epic handover
+  rides a wave scope.
 
-**Identity (D3, extended to the D10 kinds).** Repos are keyed by an
-immutable slug chosen at registration (`camera`); display name and
-path stay mutable. Epics, tasks, decisions and docs get per-repo
-sequential integers per kind, allocated by the server, never reused,
-never renumbered — gaps are meaningful. Prose cites ids with a
-per-kind prefix — task `U` (board heritage), epic `E`, decision `D`,
-doc `S`: `camera:U7`, `camera:D3`. Sequential allocation rides the
-single-writer lock (§8).
+**Identity (D3, extended to the D10 and D32/D33 kinds).** Repos are
+keyed by an immutable slug chosen at registration (`camera`); display
+name and path stay mutable. Epics, tasks, decisions, docs, waves and
+handovers get per-repo sequential integers per kind, allocated by the
+server, never reused, never renumbered — gaps are meaningful. Prose
+cites ids with a per-kind prefix — task `U` (board heritage), epic
+`E`, decision `D`, doc `S`, wave `W`, handover `H`: `camera:U7`,
+`camera:D3`, `camera:W2`, `camera:H4`. Sequential allocation rides
+the single-writer lock (§8).
 
-**References (D10).** Epics, tasks, decisions and docs carry an
-optional `references` list: `{kind, target, note?}` entries, kind ∈
+**References (D10).** Epics, tasks, decisions, docs and waves carry
+an optional `references` list: `{kind, target, note?}` entries, kind ∈
 `tracker`, `url`, `doc`, `spec`, `file`, `other`, canonically sorted
 by (kind, target, note). A citation of a registered doc uses kind
 `doc` with the doc's id as target and an optional `#anchor` for a
-section (`camera:S1#5.2`) — stable across file moves.
+section (`camera:S1#5.2`) — stable across file moves. Handovers carry
+no references field; their `landed` text carries commit hashes.
 
 Task kinds carry the sibling projects' vocabulary: `task` (one unit of
 work), `gate` (a checkpoint that must pass), `finding` (discovered, not
@@ -140,9 +163,10 @@ the point of the task), `debt` (a deliberate shortcut).
 Statuses (D9): `open`, `in_work`, `blocked`, `deferred`, `closed`,
 `wontfix` — renamed from the `tools/tasks.py` set the culture comes
 from (pending→open, active→in_work, done→closed) plus `deferred`. The
-closure discipline is product behaviour (§6), not convention:
-`closed`⇒evidence, `blocked`⇒note, `deferred`⇒note, `verify` decided
-at creation. `deferred` means deliberately postponed, usually until
+closure discipline is product behaviour (§6), not convention, for
+tasks: `closed`⇒evidence, `blocked`⇒note, `deferred`⇒note, `verify`
+decided at creation. Waves carry the six spellings but no closure
+discipline (D32). `deferred` means deliberately postponed, usually until
 other work lands: the until-targets are `blocks` edges from those
 items, and the optional `until` date is metadata. Nothing reactivates
 by calendar or by an edge completing — selection reads neither (§8);
@@ -197,7 +221,13 @@ golden-pinned like the registry. The event vocabulary is versioned with
 it: **FORMAT_VERSION 2** adds the reward and reflection events and the
 `estimate` on task-creation events — a strict superset, so v1 logs
 replay identically and the header migrates in place the first time a
-v2 binary opens a v1 log for writing.
+v2 binary opens a v1 log for writing. **FORMAT_VERSION 3**
+(D32/D33, signed 2026-12-08) adds the wave and handover events — wave
+creation/update and one event per handover recording; wave membership
+rides the task's own creation/update event, not a separate edge event.
+It is a strict superset again: v2 logs replay identically, and the
+header migrates in place the first time a v3 binary opens an older log
+for writing.
 
 The D25 shared daemon (signed 2026-11-06) does not violate the local
 requirement above: the store stays local files, queryable without any
@@ -305,11 +335,11 @@ that corruption is a named error, never a silent truncation:
 
 Two structural edge kinds plus one annotation:
 
-- **`parent`** — a tree: repo → epic → task; decisions and docs attach
-  directly to their repo (D10). Every epic has exactly one repo; every
-  task has exactly one epic. Reparenting a task moves it; deleting an
-  epic requires its tasks to move first or be closed — no orphans,
-  ever.
+- **`parent`** — a tree: repo → epic → task; decisions, docs, waves
+  and handovers attach directly to their repo (D10, D32, D33). Every
+  epic has exactly one repo; every task has exactly one epic.
+  Reparenting a task moves it; deleting an epic requires its tasks to
+  move first or be closed — no orphans, ever.
 - **`blocks`** — a DAG over tasks, plus decision→task/epic gating
   edges (D10): an open decision blocking an epic holds all work under
   it. Epic-level `blocks` between tasks/epics remains a follow-up
@@ -323,6 +353,11 @@ Two structural edge kinds plus one annotation:
 - **`relates`** — an annotation with no ordering semantics; it never
   affects selection.
 
+A task's optional `wave` is a field, not an edge: it is the single
+grouping axis for parallel work and does not participate in `parent`,
+`blocks` or `relates`. A handover's `scope` is a validated reference
+to an epic or a wave in the same repo, not a `parent` edge.
+
 ### 5.2 Ordering and selection
 
 Order is never stored; it is derived. The canonical order is a
@@ -333,13 +368,16 @@ epic registration order, then task id (creation order) — all derived
 from existing fields. The agent-set `priority` (D11) is payload
 metadata and never enters the tiebreaker.
 
-`next_task(repo, epic?)` returns the first node in canonical order that
-is **actionable**: status `open` or `in_work`, and no unfinished
-`blocks` predecessor (a predecessor is finished at `closed`/`wontfix`,
-a decision predecessor at `signed`/`superseded`). `blocked` and
-`deferred` items are never actionable whatever their edges say. The
-selection is a pure function of graph state: same store bytes in, same
-answer out, on every run and every platform.
+`next_task(repo, epic?, wave?)` returns the first node in canonical
+order that is **actionable**: status `open` or `in_work`, and no
+unfinished `blocks` predecessor (a predecessor is finished at
+`closed`/`wontfix`, a decision predecessor at `signed`/`superseded`).
+`blocked` and `deferred` items are never actionable whatever their
+edges say. The selection is a pure function of graph state: same store
+bytes in, same answer out, on every run and every platform. A `wave`
+scope is a second grouping filter beside `epic` (D32): both AND when
+given, a wave's blocked or closed members are not actionable, and the
+scope never enters the canonical order — it only narrows it.
 
 **Auto-unblock (D31).** A stored `blocked` task is reopened to `open`,
 its note cleared, by the write that finishes its last predecessor —
@@ -358,13 +396,14 @@ query predicates are unchanged; `blocked` tasks visible after a write
 are genuinely still held.
 
 Batch selection (D11, amended same day at the user's direction):
-`next_items(repo?, epic?, task?, limit?)` returns up to `limit`
+`next_items(repo?, epic?, wave?, task?, limit?)` returns up to `limit`
 (default 10) actionable nodes in canonical order, each annotated with
 its direct blocked-by/blocks ids, a derived weight = count of
 transitive dependents, and its agent-set `priority` (D17) — the
 triage metadata an agent (or a dashboard) picks by, echoed on the row
-because the batch is the decision surface. Annotations never
-reorder; ordering is computed
+because the batch is the decision surface. `wave` and `task` are
+mutually exclusive; `wave` and `epic` AND when both are given.
+Annotations never reorder; ordering is computed
 server-side, in `todo-domain`, never in the client (§2). `next_task`
 is the limit=1 case, and its answer carries the chosen task's
 `priority` beside its id (D17) — so "the next task is low priority"
@@ -396,10 +435,12 @@ up for grabs:
   the working directory's deterministic match — the registered
   checkout whose canonicalized path is the longest component-wise
   ancestor-or-equal of the canonicalized cwd, ties refused (§7). Epic
-  is an optional filter wherever tasks are listed. The
+  and wave are optional filters wherever tasks are listed; when both
+  are given they AND (D32). The
   client flow the user asked for is `repo_list` → `epic_list(repo)` →
   `next_task(repo, epic)`, and the harness asks the user for the epic
-  name when the query needs one.
+  name when the query needs one; a wave is offered the same way when
+  the user is working a parallel lane.
 - Every returned list carries the documented total order of §5.2 —
   a tool that returns an unordered list is a bug.
 - Errors are structured data with stable codes (§6.1), never panics and
@@ -423,15 +464,18 @@ Sketch (names are the proposal; rmcp's tool macros will shape schemas):
 | `repo_register` / `repo_list` / `repo_show` | registry CRUD (§7) |
 | `repo_set_path` | a checkout moved; update the path attribute |
 | `epic_add` / `epic_list` / `epic_update` | top-level grouping per repo |
-| `task_add` / `task_show` / `task_list` | task CRUD (`task_add` gains the optional `estimate`, §15 D24); `task_list` filters by repo, epic, status, kind, and — for deferred items — until-satisfied (`ready`); rows carry each task's `blocked_by` ids with every blocker's status (D16) and each task's `priority` (D17) |
-| `task_update` | status + fields, with the closure discipline above; the closure call gains the optional actual size and — when the root's rewards are enabled — the response carries the reward line and, on a trigger, the reflection question (§15, D24) |
+| `wave_add` / `wave_list` / `wave_update` | repo-scoped parallel-work grouping (D32): cross-epic membership, one optional `wave` per task; `wave_update` sets the descriptive status |
+| `task_add` / `task_show` / `task_list` | task CRUD (`task_add` gains the optional `estimate`, §15 D24); the optional `wave` field is set on add/update and `task_list` filters by repo, epic, wave, status, kind, and — for deferred items — until-satisfied (`ready`); rows carry each task's `blocked_by` ids with every blocker's status (D16), each task's `priority` (D17) and its `wave` (D32) |
+| `task_update` | status + fields, including the optional `wave`; the closure discipline above; the closure call gains the optional actual size and — when the root's rewards are enabled — the response carries the reward line and, on a trigger, the reflection question (§15, D24) |
 | `task_link` / `task_unlink` | `blocks` / `relates` edges (task and decision sources); cycle-checked |
-| `next_task` | **the question the system exists for** (§5.2); the answer carries the task's `priority` (D17) |
-| `next_items` | ranked actionable batch — repo/epic-scoped, or task-scoped (its dependents) — with blocked-by/blocks annotations, derived weight, each row's `priority` (D17) and the deferred summary (§5.2, D11 amended) |
-| `status_summary` | the roll-up (D16): counts by kind and status for the scope, plus D9's deferred `{total, ready}` — the arithmetic is signed below |
+| `next_task` | **the question the system exists for** (§5.2); the answer carries the task's `priority` (D17); takes `wave` beside `epic` (D32) |
+| `next_items` | ranked actionable batch — repo/epic/wave-scoped, or task-scoped (its dependents) — with blocked-by/blocks annotations, derived weight, each row's `priority` (D17) and the deferred summary (§5.2, D11 amended; D32) |
+| `status_summary` | the roll-up (D16, D32): counts by kind and status for the repo/epic/wave scope, plus D9's deferred `{total, ready}` — the arithmetic is signed below |
 | `decision_add` / `decision_list` / `decision_show` / `decision_update` | decision dossiers (D10); `decision_update` to `signed`/`superseded` requires `resolution` — the closure discipline applied to decisions |
 | `doc_register` / `doc_list` / `doc_set_path` / `doc_update` | registered-document records for stable citation (D10); `doc_set_path` is audited like `repo_set_path` |
-| `graph_show` | the complete graph (all repos) or one repo/epic subgraph, as an LLM-consumable handover dump (§6.2, D11 amended) |
+| `handover_add` / `handover_show` / `handover_list` | the five-field session recording (D33), keyed to a validated `{kind: epic\|wave, id}` scope; one node per recording, the latest per scope is current |
+| `search` | the rg-shaped query surface (D34, §6.5): regex over tasks (open and closed) and handovers, optional field and scope filters, canonical order, bounded snippets, a hard cap; read-only |
+| `graph_show` | the complete graph (all repos) or one repo/epic/wave subgraph, as an LLM-consumable handover dump (§6.2, D11 amended; D32) |
 | `import_md` | one-shot importer from the sibling markdown boards (§9; D7 as amended by D12 and D30: the dacode dialect first, its checked-in fixture a synthetic dacode-dialect board) |
 | `reward_reflect` | the rewards easter egg's answer log (§15, D24): the closing agent's verbatim reflection, logged as an event and displayed as-is |
 
@@ -439,9 +483,14 @@ Sketch (names are the proposal; rmcp's tool macros will shape schemas):
 is signed text, not an implementation's opinion).** For the queried
 scope, every epic and task is counted by its `Status` and every decision
 by its `DecisionStatus`; docs carry no status and are counted as one
-total. "Open" in any total means *non-terminal*: for epics and tasks
-`open`, `in_work`, `blocked` and `deferred` (terminal: `closed`,
-`wontfix`); for decisions `open` (terminal: `signed`, `superseded`). The
+total. A `wave` scope narrows the tasks to the wave's members, the
+counted epics are those the members belong to (or the explicit epic),
+and the counted decisions are those gating them; waves and handovers
+themselves are not counted — they are grouping and session state, not
+work items (D32/D33). "Open" in any total means *non-terminal*: for
+epics and tasks `open`, `in_work`, `blocked` and `deferred` (terminal:
+`closed`, `wontfix`); for decisions `open` (terminal: `signed`,
+`superseded`). The
 deferred `{total, ready}` uses exactly D9's ready predicate — the same
 until-satisfied rule `next_task` and `next_items` apply — so the summary
 and the selection tools cannot disagree about what "ready" means. The
@@ -499,10 +548,12 @@ silently dropped rather than reported.
 
 ### 6.2 The graph dump (D11 amendment)
 
-`graph_show(repo?, epic?)` is the function that hands an agent the
-whole picture: with no arguments, every registered repo in sorted-slug
-order; with `repo`, that repo; with `epic`, that epic's subtree plus
-the decisions gating it. Output: nodes grouped by epic in §5.2
+`graph_show(repo?, epic?, wave?)` is the function that hands an agent
+the whole picture: with no arguments, every registered repo in
+sorted-slug order; with `repo`, that repo; with `epic`, that epic's
+subtree plus the decisions gating it; with `wave`, that wave's member
+tasks plus its handover, the members still grouped under their epics
+(D32/D33). Output: nodes grouped by epic in §5.2
 canonical order, each node carrying its `blocked_by`/`blocks` id
 lists — dependencies explicit per node, no separate edge table to
 join — plus status, kind, priority and references. Wire format is
@@ -921,6 +972,36 @@ bit on the socket, and it is two optional fields — stable by
 construction, frozen by this decision. A future change to the
 envelope is a new decision, not an edit (the §12 rule).
 
+### 6.5 Search (D34, signed 2026-12-08)
+
+`search(repo?, query, scope?, epic?, wave?, status?, kind?, limit?)` is
+the rg/grep-shaped query surface over the store. `query` is a Rust
+`regex` crate pattern — unanchored, case-sensitive by default, inline
+flags available (`(?i)`) — and a leading `field:` token (`title:`,
+`body:`, `note:`, `evidence:`, `ref:`, `id:`, and the handover fields
+`workspace:`, `landed:`, `next_step:`, `blocked_on:`, `unverified:`)
+narrows the match to one named field. The prefix is recognized only for
+those exact names; any other leading text is part of the pattern. An
+invalid pattern is a structured argument fault naming the parse error,
+never a panic. The `regex` crate is linear-time and backtracking-free,
+so a caller-supplied pattern cannot cause a ReDoS; it is the search
+matcher, a new workspace dependency used by `todo-domain` because
+search is query logic (§2, D34).
+
+`scope` is `tasks`, `handovers` or `all` (the default); tasks include
+closed items unless a `status` filter narrows them; `status` and `kind`
+narrow tasks only; handovers match through D33's nodes. Results are
+grouped tasks then handovers: tasks in §5.2 canonical order, handovers
+by `(scope kind, scope id, handover id)` ascending — no relevance
+ranking, no ordering by match quality. Each hit carries its id, kind,
+scope (handovers), the matched fields, and a bounded, fixed-width
+snippet. `limit` defaults to 20 and is capped at 200. The call is
+read-only: no events, no format bump. The tool description teaches the
+regex subset and the field names; the result stream is golden-pinned
+byte-for-byte (§10). The handover half depends on D33; the task half
+can ship first with a named file-scan fallback only if D33 has not
+landed.
+
 ## 7. Multi-Repo Registry and Path Handling
 
 The server is global: one store, many repositories, reached from
@@ -1062,7 +1143,8 @@ shapes this project is judged by:
   in the commit.
 - **Property tests** on graph invariants: random mutation sequences never
   produce a `blocks` cycle, an orphaned task, or two different
-  `next_task` answers from one state.
+  `next_task` answers from one state; a `wave` filter only narrows —
+  it never reorders the tasks it keeps (D32).
 - **Protocol-level tests**: every MCP tool tested request-in/response-out
   over the wire, never by calling the handler around it. Those responses
   are **golden-pinned bytes**, not merely parsed values (**D14**): the
@@ -1070,6 +1152,11 @@ shapes this project is judged by:
   §6.1's error carrier is still `structuredContent.code`, since a build
   that lost either would still compile and still parse.
 - **Determinism tests**: run twice, compare bytes (§8).
+- **Search and handover pins (D33/D34)**: the `search` result stream —
+  grouping, ordering, snippets and cap — is golden-pinned byte for
+  byte; the same store and pattern return identical bytes, and an
+  invalid pattern is a structured argument fault. The handover list
+  order `(scope kind, scope id, handover id)` is pinned the same way.
 - **Importer fixtures** (D12 as amended by D30, D18): the dacode
   fixture is a **synthetic** board written in this repo in the dacode
   dialect — the same three files (`TODO.md`,
@@ -1154,6 +1241,10 @@ before any §12 item was drafted (the in-thread precedent). D31 followed
 on 2026-12-08, out of the user's six-item report: status input aliases
 and dependency-driven unblocking, drafted and signed in one exchange
 (the in-thread precedent), amending §3 and §5.2; D31 never sat in §12.
+D32, D33 and D34 followed the same day, out of the same report — waves,
+structured handovers and search — drafted and signed in-thread (the
+same precedent), amending §2, §3, §4, §5.1, §5.2, §6 and §10; none sat
+in §12.
 
 1. **D28 — Windows support.** The shim/daemon transport is unix
    sockets (D25) and does not compile for Windows; the options are a

@@ -52,6 +52,9 @@ and the meta block below; keep the shapes it parses.
 | ~~**D29**~~ | Linux packages: .deb/.rpm beside the tarballs (amends D27) | (a) nfpm, pinned and checksum-verified; /usr/bin/todo-mcp, no dependencies; maintainer scripts restart daemons; no apt/yum repository | high | E17 | resolved (a) 2026-11-06 — user decision, in-thread ("and rpm … fpm or similar tools") |
 | ~~**D30**~~ | Public-tree hygiene: no vendor or internal-project detail; synthetic dacode fixture; fresh history at v0.1.0 (amends D12) | the tree carries no vendor names, internal-project detail or maintainer-machine paths; the dacode fixture synthetic; one fresh root commit in a recreated repository; first release v0.1.0 | high | E18 | resolved 2026-11-08 — user decision; v0.1.1 withdrawn; amended 2026-11-09 — the v0.1.0 tag name is reserved by GitHub, first release v0.1.2 |
 | ~~**D31**~~ | Status input aliases and dependency-driven unblocking (amends D9) | (a) narrow `in_progress` aliases at the tool boundary, canonical on the wire; (a)+(c) reopen a `blocked` task when its last blocker finishes, and keep `blocked` for external holds in the instructions | high | E19 | resolved 2026-12-08 — user decision, in-thread ("Part 1: ok, take (a) with alias. Part 2: take (a) plus (c)'s rule in instructions") |
+| ~~**D32**~~ | Waves: a first-class node kind for parallel work groupings | (a) a repo-scoped `wave` node, cross-epic, one durable wave per task, a `wave` scope on the selection tools and `graph_show`; a wave may own a handover | high | E19 | resolved (a) 2026-12-08 — user decision, in-thread ("D32: yes, single membership") |
+| ~~**D33**~~ | Handovers: a first-class node kind keyed to an epic or wave scope | (a) an `H` node with a validated `{epic\|wave}` scope, the five fields, one node per recording with the latest current; the `E<n>.md` files migrate once | high | E19 | resolved (a) 2026-12-08 — user decision, in-thread ("D33: yes") |
+| ~~**D34**~~ | Search: a repository-scoped tool over tasks and handovers | (a) a read-only `search` tool: Rust `regex` patterns, field prefixes, canonical order, bounded snippets, a hard cap; the `regex` crate in `todo-domain` | high | E19 | resolved (a) 2026-12-08 — user decision, in-thread ("D34: let's have regex"; the crate approved: "ok, let's take regex crate") |
 
 ---
 
@@ -1903,3 +1906,137 @@ protocol tests; land `Graph::unblockable_dependents` and the store's
 reopen sweep with domain/store tests; move the base instructions and
 their frozen protocol golden; amend spec §3 and §5.2 (this entry,
 §12); close U103/U104 with evidence.
+
+### D32 — Waves: a first-class node kind for parallel work groupings
+
+**Resolved 2026-12-08 — signed by the user, in-thread.** Out of the
+2026-12-08 six-item report (item 3).
+
+**Gates** — E19 · **Resolved** 2026-12-08 · **Confidence: high**
+
+**Why.** Parallel work on different topics is grouped by convention —
+a "wave" of tasks plus git worktree lanes — with no store entity, so
+selection, status and handover cannot scope by it. The tasks in one
+wave may come from different epics; they are grouped because they do
+not interfere, not because they share a thematic arc.
+
+**Options.**
+
+- **(a) first-class `wave` node** — repo-scoped, `W<n>`, may span
+  epics; a task carries one optional wave reference; the selection
+  tools and `graph_show` gain a `wave` scope; a wave may own a
+  handover. *(recommended)*
+- **(b) a per-task wave label only** — derived grouping, no node, no
+  status, no handover.
+- **(c) a per-epic wave attribute** — partitions one epic's tasks,
+  cannot span epics.
+- **(d) keep the external convention** — close U105 wontfix.
+
+**Recommendation: (a).**
+
+**Resolution.** The user's in-thread "D32: yes, single membership".
+A task belongs to at most one wave; membership is durable — a task
+stays a member when blocked or closed (the wave keeps its history)
+and moves only by an explicit update. A wave is repo-scoped and may
+span epics; its status uses the six spellings but is descriptive, with
+no closure discipline and no effect on task actionability. The `wave`
+scope is a second filter beside `epic` on `next_task`, `next_items`,
+`task_list`, `status_summary` and `graph_show`; both AND when given,
+and the scope never enters the canonical order. A wave may own a
+handover (D33). New wave events share FORMAT_VERSION 3 with D33.
+
+**On sign-off:** amend §3 (the sixth node kind), §4 (the wave events,
+FORMAT_VERSION 3), §5.1 (direct repo attachment; the task `wave` field
+is not an edge), §5.2 (the wave scope and its ordering neutrality),
+§6/§6.2 (the wave tools and the graph scope), §10 (the
+order-preservation pin), §12; land U105 (node, events, tools, task
+field, filters, base instructions, goldens, protocol tests).
+
+### D33 — Handovers: a first-class node kind keyed to an epic or wave scope
+
+**Resolved 2026-12-08 — signed by the user, in-thread.** Out of the
+2026-12-08 six-item report (item 6).
+
+**Gates** — E19 · **Resolved** 2026-12-08 · **Confidence: high**
+
+**Why.** The handover shape is state a cold session needs — workspace,
+landed, next step, blocked on you, unverified — but it lives as
+per-epic markdown, so it is not queryable, not scoped to a wave, and
+drifts from the store it describes. Item 5's handover search depends
+on the structured form.
+
+**Options.**
+
+- **(a) first-class `handover` node** — repo-scoped, `H<n>`, a
+  validated `{kind: epic|wave, id}` scope, the five named fields, one
+  node per recording, the latest per scope current;
+  `handover_add`/`handover_show`/`handover_list`; the existing
+  `E<n>.md` files migrated once. *(recommended)*
+- **(b) an embedded epic field** — one current value, no history, no
+  wave scope.
+- **(c) a registered doc with structured metadata** — the markdown
+  body stays the source; the fields and the file drift.
+- **(d) handover events only** — a derived view, no addressable id.
+
+**Recommendation: (a).**
+
+**Resolution.** The user's in-thread "D33: yes". One node per
+recording, so history is addressable; the latest per scope is what
+`handover_show` returns. A cross-epic handover rides a wave scope. The
+five fields are structured text, not a prose body, so D10's rule that
+prose lives in git does not apply. The latest entry from each existing
+`E<n>.md` is imported once; the store is then the source, and the
+markdown files are frozen or generated exports. New handover events
+share FORMAT_VERSION 3 with D32.
+
+**On sign-off:** amend §3 (the seventh node kind), §4 (the handover
+events, FORMAT_VERSION 3), §5.1 (direct repo attachment; the scope is
+a validated reference, not a `parent` edge), §6 (the three tools),
+§10 (the handover ordering pin); land U106 (node, events, tools, the
+one-shot migration, base instructions, goldens, protocol tests), then
+U107's handover half.
+
+### D34 — Search: a repository-scoped tool over tasks and handovers
+
+**Resolved 2026-12-08 — signed by the user, in-thread.** Out of the
+2026-12-08 six-item report (item 5).
+
+**Gates** — E19 · **Resolved** 2026-12-08 · **Confidence: high**
+
+**Why.** Agents need an rg/grep-shaped way to find existing work —
+open and closed tasks, and the handover messages — without loading the
+whole graph or reconstructing a query language from a list API. The
+answer must be deterministic and pinned, or the search surface
+reintroduces the non-determinism this server removes.
+
+**Options.**
+
+- **(a) a new `search` tool** — tasks (open and closed) plus
+  handovers, Rust `regex` patterns, optional field prefixes,
+  canonical order, bounded snippets, a hard cap. *(recommended;
+  amended to regex in-thread)*
+- **(b) a `text` filter on `task_list`** — tasks only; no handover
+  half.
+- **(c) a CLI-only search** — no MCP surface; agents cannot use it.
+- **(d) a hybrid** — `task_list` text now, the tool later.
+
+**Recommendation: (a)**, amended from literal terms to regex at the
+user's instruction.
+
+**Resolution.** The user's in-thread "D34: let's have regex", and the
+engine approved — "ok, let's take regex crate". The tool is read-only;
+`query` is a Rust `regex` pattern, unanchored, case-sensitive by
+default with inline flags (`(?i)`), an optional `field:` prefix, and
+an invalid pattern is a structured argument fault. The `regex` crate
+is linear-time and backtracking-free (no ReDoS), a new workspace
+dependency used by `todo-domain` because search is query logic.
+Results group tasks then handovers: tasks in canonical §5.2 order,
+handovers by `(scope kind, scope id, handover id)`, no relevance
+ranking; bounded snippets and a hard cap. The handover half depends on
+D33; the task half can ship first.
+
+**On sign-off:** amend §2 (the `regex` dependency note), §6 (the tool
+row) and add §6.5 (the grammar, ordering and cap), §10 (the
+result-stream pin), §12; land U107 (the tool, the `regex` dependency in
+`todo-domain`, the base instructions, goldens and protocol tests)
+after U106 for the handover half.
