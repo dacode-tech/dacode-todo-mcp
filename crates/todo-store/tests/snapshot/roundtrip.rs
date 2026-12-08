@@ -12,7 +12,7 @@ use todo_store::{
 
 use super::fixtures::{
     SnapshotMirror, build_burned_number_store, build_golden_store, dir_entries, snapshot_bytes,
-    snapshot_path,
+    snapshot_path, strip_array,
 };
 use super::timeline::{
     at, doc_id, epic_draft, epic_id, log_path, repo, task_draft, task_id, timeline_first_half,
@@ -189,14 +189,24 @@ fn the_golden_fixture_snapshot_matches_its_golden() {
             document.counters.task,
             document.counters.decision,
             document.counters.doc,
-            document.counters.wave
+            document.counters.wave,
+            document.counters.handover
         ),
-        (3, 4, 1, 2, 1)
+        (3, 4, 1, 2, 1, 1)
     );
     // The wave and U1's membership are in the document (D32).
     assert_eq!(document.waves.len(), 1);
     assert_eq!(document.waves[0].id, "camera:W1".parse().unwrap());
     assert_eq!(document.tasks[0].wave, Some("camera:W1".parse().unwrap()));
+    // The handover and its epic scope are in the document (D33).
+    assert_eq!(document.handovers.len(), 1);
+    assert_eq!(document.handovers[0].id, "camera:H1".parse().unwrap());
+    assert_eq!(
+        document.handovers[0].scope,
+        todo_domain::HandoverScope::Epic {
+            id: "camera:E1".parse().unwrap()
+        }
+    );
     // The burned gap is in the document as an absent node: U3/U4 and E3
     // are gone while the counters hold their numbers.
     assert!(document.tasks.iter().all(|task| task.id.number() <= 2));
@@ -237,7 +247,10 @@ fn a_v2_snapshot_and_log_pair_loads_under_the_v3_reader() {
     let mut log_v2 = String::new();
     for line in super::timeline::lines(&log_v3) {
         let text = String::from_utf8_lossy(line).into_owned();
-        if text.contains("\"kind\":\"wave_add\"") || text.contains("\"kind\":\"wave_update\"") {
+        if text.contains("\"kind\":\"wave_add\"")
+            || text.contains("\"kind\":\"wave_update\"")
+            || text.contains("\"kind\":\"handover_add\"")
+        {
             continue;
         }
         log_v2.push_str(
@@ -249,41 +262,23 @@ fn a_v2_snapshot_and_log_pair_loads_under_the_v3_reader() {
     assert!(log_v2.len() < log_v3.len());
     assert!(!String::from_utf8_lossy(&log_v2).contains("wave_add"));
     assert!(!String::from_utf8_lossy(&log_v2).contains("\"wave\":"));
+    assert!(!String::from_utf8_lossy(&log_v2).contains("handover_add"));
 
-    let mut snapshot_v2 = strip_task_wave(&String::from_utf8_lossy(&snapshot_v3))
+    // The v2 document predates both D32 and D33: drop the wave and
+    // handover arrays and their counters, keeping every other byte.
+    let stripped = strip_task_wave(&String::from_utf8_lossy(&snapshot_v3));
+    let stripped = strip_array(&stripped, "handovers").replace(",\"handover\":1", "");
+    let snapshot_v2 = strip_array(&stripped, "waves")
         .replace("\"format_version\":3", "\"format_version\":2")
-        .replace(",\"wave\":1", "");
-    let waves_start = snapshot_v2
-        .find("\"waves\":[")
-        .expect("the v3 snapshot carries waves");
-    let waves_end = {
-        let bytes = snapshot_v2.as_bytes();
-        let mut depth = 0usize;
-        let mut end = None;
-        for (index, byte) in bytes.iter().enumerate().skip(waves_start) {
-            match byte {
-                b'[' => depth += 1,
-                b']' => {
-                    depth -= 1;
-                    if depth == 0 {
-                        end = Some(index + 1);
-                        break;
-                    }
-                }
-                _ => {}
-            }
-        }
-        end.expect("the waves array closes")
-    };
-    // Drop the array and the comma that follows it.
-    snapshot_v2.replace_range(waves_start..waves_end + 1, "");
-    let snapshot_v2 = snapshot_v2
+        .replace(",\"wave\":1", "")
         .replace(
             &format!("\"log_offset\":{}", log_v3.len()),
             &format!("\"log_offset\":{}", log_v2.len()),
         )
         .into_bytes();
     assert!(snapshot_v2.len() < snapshot_v3.len());
+    assert!(!String::from_utf8_lossy(&snapshot_v2).contains("\"handovers\":"));
+    assert!(!String::from_utf8_lossy(&snapshot_v2).contains("\"handover\":"));
 
     let v2_dir = TempDir::new().unwrap();
     let v2_path = log_path(&v2_dir);
@@ -349,10 +344,12 @@ fn the_real_v2_snapshot_restores_under_the_v3_reader() {
 
     let store = JsonlStore::open_log(&path).unwrap();
     let graph = store.graph();
-    // The v2 document has no wave set and no wave counter: both read as
-    // empty/zero under the v3 schema.
+    // The v2 document has no wave set, no handover set and neither
+    // counter: all read as empty/zero under the v3 schema.
     assert_eq!(graph.waves().count(), 0);
     assert_eq!(graph.counters().wave(), 0);
+    assert_eq!(graph.handovers().count(), 0);
+    assert_eq!(graph.counters().handover(), 0);
     // Its counters, graph and edges restore whole.
     assert_eq!(
         (
@@ -374,6 +371,42 @@ fn the_real_v2_snapshot_restores_under_the_v3_reader() {
     // (the log's seed above carries the registration).
     assert_eq!(graph.repo().name, "Camera (v2)");
     assert_eq!(graph.repo().path, "/srv/checkouts/camera");
+}
+
+// =================================================================
+// A v3 snapshot written before D33 (same version, older field set).
+// =================================================================
+
+#[test]
+fn an_older_v3_snapshot_without_handovers_still_opens() {
+    // D33 shares FORMAT_VERSION 3 with D32, so a v3 snapshot written
+    // before the handover fields existed carries neither the array nor
+    // the counter. Both are serde defaults, so the older document opens
+    // rather than tripping `deny_unknown_fields` — and the covered log
+    // region is skipped, so its `handover_add` line does not come back.
+    let dir = TempDir::new().unwrap();
+    let path = log_path(&dir);
+    let mut store = build_golden_store(&path);
+    store.snapshot().unwrap();
+    drop(store);
+
+    let bytes = snapshot_bytes(&path);
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    let stripped = strip_array(&text, "handovers").replace(",\"handover\":1", "");
+    assert!(!stripped.contains("\"handovers\":"));
+    assert!(!stripped.contains("\"handover\":"));
+    let stripped = stripped.into_bytes();
+    assert!(stripped.len() < bytes.len());
+    fs::write(snapshot_path(&path), &stripped).unwrap();
+
+    let reopened = JsonlStore::open_log(&path).unwrap();
+    let graph = reopened.graph();
+    assert_eq!(graph.handovers().count(), 0);
+    assert_eq!(graph.counters().handover(), 0);
+    // The rest of the older document restores whole.
+    assert_eq!(graph.epics().count(), 2);
+    assert_eq!(graph.waves().count(), 1);
+    assert_eq!(graph.counters().wave(), 1);
 }
 
 // =================================================================
@@ -594,11 +627,18 @@ fn the_document_mirror_round_trips_through_the_codec() {
     assert_eq!(to_bytes_of(&document), bytes);
     assert_eq!(document.relates, vec![vec![task_id(1), task_id(2)]]);
     assert_eq!(document.blocks.len(), 2);
+    assert_eq!(document.handovers.len(), 1);
+    assert_eq!(document.counters.handover, 1);
 
     let text = String::from_utf8(bytes).unwrap();
-    // A relates pair is a two-element array of id strings on the wire.
+    // A relates pair is a two-element array of id strings on the wire,
+    // and a handover scope is the `{kind, id}` object (D33).
     assert!(
         text.contains("\"relates\":[[\"camera:U1\",\"camera:U2\"]]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("\"scope\":{\"kind\":\"epic\",\"id\":\"camera:E1\"}"),
         "{text}"
     );
     // Exactly one trailing LF: one compact document, one line.

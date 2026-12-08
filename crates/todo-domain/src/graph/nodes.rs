@@ -17,10 +17,13 @@
 //!    graph's; a node of another repository has no parent here, which is
 //!    §5.1's `orphan_not_allowed`;
 //! 2. **duplicate** — the id must be free;
-//! 3. **parent** — a task's `epic` must name an epic of this graph
-//!    (`unknown_id`), the `parent` edge of §5.1 enforced as a field
+//! 3. **parent/reference** — a task's `epic` must name an epic of this
+//!    graph (`unknown_id`), the `parent` edge of §5.1 enforced as a field
 //!    invariant, and its optional `wave` must name a wave of this graph
-//!    (`unknown_id`; D32's grouping field, not an edge);
+//!    (`unknown_id`; D32's grouping field, not an edge); a handover's
+//!    `scope` must name an epic or wave of this graph (`unknown_id`) and
+//!    carry this repo's slug (`orphan_not_allowed`) — §5.1's validated
+//!    reference, not a parent edge (D33);
 //! 4. **closure discipline** — [`Task::validate`] / [`Decision::validate`]
 //!    (§3: `verify` at creation, `closed`⇒evidence,
 //!    `blocked`/`deferred`⇒note, decision `signed`/`superseded`⇒resolution).
@@ -34,11 +37,11 @@
 
 use crate::error::DomainError;
 use crate::graph::edges::BlockEnd;
-use crate::id::{DecisionId, DocId, EpicId, TaskId, WaveId};
-use crate::node::{Decision, Doc, Epic, Repo, Task, Wave};
+use crate::id::{DecisionId, DocId, EpicId, HandoverId, TaskId, WaveId};
+use crate::node::{Decision, Doc, Epic, Handover, HandoverScope, Repo, Task, Wave};
 use crate::time::Timestamp;
 
-use super::drafts::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
+use super::drafts::{DecisionDraft, DocDraft, EpicDraft, HandoverDraft, TaskDraft, WaveDraft};
 use super::state::Graph;
 
 impl Graph {
@@ -77,6 +80,34 @@ impl Graph {
         };
         let stored = wave.clone();
         self.insert_wave(wave)?;
+        Ok(stored)
+    }
+
+    /// Allocates the next handover id, stores the handover and returns
+    /// it (D33). `at` stamps the node's `created` — a handover has no
+    /// `updated` — and the scope is validated as a reference into this
+    /// graph before anything lands.
+    pub fn add_handover(
+        &mut self,
+        draft: HandoverDraft,
+        at: Timestamp,
+    ) -> Result<Handover, DomainError> {
+        let Some(number) = self.counters.next_handover() else {
+            return Err(self.exhausted(HandoverId::PREFIX));
+        };
+        let handover = Handover {
+            id: HandoverId::from_nonzero(self.repo.slug.clone(), number),
+            repo: self.repo.slug.clone(),
+            scope: draft.scope,
+            workspace: draft.workspace,
+            landed: draft.landed,
+            next_step: draft.next_step,
+            blocked_on: draft.blocked_on,
+            unverified: draft.unverified,
+            created: at,
+        };
+        let stored = handover.clone();
+        self.insert_handover(handover)?;
         Ok(stored)
     }
 
@@ -197,6 +228,28 @@ impl Graph {
         let key = wave.id.clone();
         self.counters.raise_wave(key.number());
         self.waves.insert(key, wave);
+        Ok(())
+    }
+
+    /// Stores a handover whose id was allocated elsewhere — the replay
+    /// path (D33). The scope reference is checked here too: a handover
+    /// naming no epic or wave of this graph, or one of another repo,
+    /// cannot enter it, whatever its origin.
+    pub fn insert_handover(&mut self, handover: Handover) -> Result<(), DomainError> {
+        if !self.in_scope(&handover.repo, handover.id.repo()) {
+            return Err(DomainError::OrphanNotAllowed {
+                id: handover.id.to_string(),
+            });
+        }
+        if self.handovers.contains_key(&handover.id) {
+            return Err(DomainError::Duplicate {
+                id: handover.id.to_string(),
+            });
+        }
+        self.require_handover_scope(&handover.scope)?;
+        let key = handover.id.clone();
+        self.counters.raise_handover(key.number());
+        self.handovers.insert(key, handover);
         Ok(())
     }
 
@@ -432,9 +485,25 @@ impl Graph {
     /// Deleting an epic also removes its incoming decision→epic gating
     /// edges; the decision node itself is untouched. Task numbers are
     /// never reissued (§3), so the cascade leaves meaningful gaps.
+    ///
+    /// A handover scoped to the epic blocks the delete as
+    /// `orphan_not_allowed`, naming the lowest `H` id and checked before
+    /// the task cascade: §5.1's scope is a validated reference, so it
+    /// must not be left dangling, and no handover delete exists to move
+    /// it first (D33).
     pub fn delete_epic(&mut self, id: EpicId) -> Result<Vec<TaskId>, DomainError> {
         if !self.epics.contains_key(&id) {
             return Err(DomainError::UnknownId { id: id.to_string() });
+        }
+        let scope = HandoverScope::Epic { id: id.clone() };
+        if let Some(handover) = self
+            .handovers
+            .values()
+            .find(|handover| handover.scope == scope)
+        {
+            return Err(DomainError::OrphanNotAllowed {
+                id: handover.id.to_string(),
+            });
         }
         let children = self.tasks_of_epic(&id);
         if let Some(open) = children.iter().find(|task| !task.status.is_terminal()) {

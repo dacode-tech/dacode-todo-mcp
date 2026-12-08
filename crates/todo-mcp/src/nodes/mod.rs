@@ -646,8 +646,8 @@ mod tests {
 
     use tempfile::TempDir;
     use todo_domain::{
-        BlocksEdge, Decision, DecisionDraft, DecisionId, Doc, DocDraft, DocId, Epic, Graph, Repo,
-        RepoSlug, Task, Timestamp, Wave, WaveDraft,
+        BlocksEdge, Decision, DecisionDraft, DecisionId, Doc, DocDraft, DocId, Epic, Graph,
+        Handover, HandoverDraft, Repo, RepoSlug, Task, Timestamp, Wave, WaveDraft,
     };
     use todo_store::{
         Compaction, DataRoot, DecisionPatch, DocPatch, ReflectionTrigger, RewardsTotals, Store,
@@ -744,6 +744,14 @@ mod tests {
         }
 
         fn add_wave(&mut self, _draft: WaveDraft, _at: Timestamp) -> Result<Wave, StoreError> {
+            unreachable!("the double only fakes one task append")
+        }
+
+        fn add_handover(
+            &mut self,
+            _draft: HandoverDraft,
+            _at: Timestamp,
+        ) -> Result<Handover, StoreError> {
             unreachable!("the double only fakes one task append")
         }
 

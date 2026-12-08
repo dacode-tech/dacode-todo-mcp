@@ -1,5 +1,5 @@
 //! The log suite's shared fixtures: the value builders, the scripted
-//! timeline that exercises all twenty-one event kinds (and that the
+//! timeline that exercises all twenty-two event kinds (and that the
 //! `event_log` golden pins), and the byte-level helpers the corruption
 //! fixtures splice with.
 //!
@@ -14,25 +14,26 @@ use std::str::FromStr;
 use tempfile::TempDir;
 use todo_domain::{
     BaseCosts, BlocksEdge, Confidence, Date, DecisionDraft, DecisionId, DecisionStatus, DocDraft,
-    DocId, EpicDraft, EpicId, KindMultipliers, Priority, PriorityMultipliers, Reference,
-    ReferenceKind, References, Repo, RepoSlug, RewardsConfig, Size, Status, TaskDraft, TaskId,
-    TaskKind, Timestamp, WaveDraft, WaveId,
+    DocId, EpicDraft, EpicId, HandoverDraft, HandoverScope, KindMultipliers, Priority,
+    PriorityMultipliers, Reference, ReferenceKind, References, Repo, RepoSlug, RewardsConfig, Size,
+    Status, TaskDraft, TaskId, TaskKind, Timestamp, WaveDraft, WaveId,
 };
 use todo_store::{
     DataRoot, DecisionPatch, DocPatch, EpicPatch, JsonlStore, ReflectionTrigger, RewardsTotals,
     Store, StoreError, TaskPatch, WavePatch,
 };
 
-/// The twenty-one `kind` tags of §4.1's schema (v3: D32's two wave
-/// kinds join v2's rewards pair), in the order the timeline first
-/// exercises them.
-pub(super) const EVERY_KIND: [&str; 21] = [
+/// The twenty-two `kind` tags of §4.1's schema (v3: D32's two wave
+/// kinds and D33's handover kind join v2's rewards pair), in the order
+/// the timeline first exercises them.
+pub(super) const EVERY_KIND: [&str; 22] = [
     "repo_register",
     "epic_add",
     "task_add",
     "decision_add",
     "doc_register",
     "wave_add",
+    "handover_add",
     "epic_update",
     "task_update",
     "wave_update",
@@ -213,6 +214,18 @@ pub(super) fn wave_draft(title: &str) -> WaveDraft {
     }
 }
 
+/// A handover recording scoped to `scope`, every field present (D33).
+pub(super) fn handover_draft(scope: HandoverScope) -> HandoverDraft {
+    HandoverDraft {
+        scope,
+        workspace: "main, at 49d1876; three crates, rustc 1.100.1.".to_owned(),
+        landed: "the wave slice landed.".to_owned(),
+        next_step: "the handover slice.".to_owned(),
+        blocked_on: "nothing.".to_owned(),
+        unverified: "the handover tools do not exist yet.".to_owned(),
+    }
+}
+
 fn decision_draft(title: &str) -> DecisionDraft {
     DecisionDraft {
         title: title.to_owned(),
@@ -294,7 +307,7 @@ fn spec_references() -> References {
 }
 
 // =================================================================
-// The scripted timeline (all 19 event kinds).
+// The scripted timeline (all 22 event kinds).
 // =================================================================
 
 /// Creates the camera store under the enabled `root` and runs the whole
@@ -312,10 +325,10 @@ pub(super) fn build_timeline(root: &DataRoot) -> JsonlStore {
     store
 }
 
-/// The timeline's first half: three epics, a wave, an open decision, a
-/// registered doc with its audited path move, four tasks across two
-/// epics — one of them in the wave — all three `blocks` shapes and both
-/// unlinks.
+/// The timeline's first half: three epics, a wave, a wave-scoped
+/// handover, an open decision, a registered doc with its audited path
+/// move, four tasks across two epics — one of them in the wave — all
+/// three `blocks` shapes and both unlinks.
 pub(super) fn timeline_first_half(store: &mut JsonlStore) {
     let e1 = store
         .add_epic(sensor_epic_draft(), at("2026-09-25T08:05:00Z"))
@@ -336,6 +349,15 @@ pub(super) fn timeline_first_half(store: &mut JsonlStore) {
         .add_wave(
             wave_draft("Sensor and mux lane"),
             at("2026-09-25T08:08:00Z"),
+        )
+        .unwrap();
+
+    // A cross-epic recording rides the wave scope (D33): the lens the
+    // event golden pins the wave-scope wire spelling through.
+    store
+        .add_handover(
+            handover_draft(HandoverScope::Wave { id: w1.id.clone() }),
+            at("2026-09-25T08:09:00Z"),
         )
         .unwrap();
 

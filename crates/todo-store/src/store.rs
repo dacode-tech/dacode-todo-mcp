@@ -48,10 +48,10 @@
 //! when the change happened.
 
 use todo_domain::{
-    BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug, Reward,
-    Size, Task, TaskId, Timestamp, Wave, WaveId,
+    BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Handover, Repo, RepoSlug,
+    Reward, Size, Task, TaskId, Timestamp, Wave, WaveId,
 };
-use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
+use todo_domain::{DecisionDraft, DocDraft, EpicDraft, HandoverDraft, TaskDraft, WaveDraft};
 
 use crate::error::StoreError;
 use crate::event::{DecisionPatch, DocPatch, EpicPatch, ReflectionTrigger, TaskPatch, WavePatch};
@@ -188,6 +188,14 @@ pub trait Store {
     /// audit instant — a wave carries no timestamps (§3), so the line is
     /// the record of when it was added.
     fn add_wave(&mut self, draft: WaveDraft, at: Timestamp) -> Result<Wave, StoreError>;
+
+    /// Records a handover and appends its `handover_add` line (D33); `at`
+    /// stamps the node's `created` — a handover has no `updated`. A scope
+    /// naming an epic or wave this graph does not hold is `unknown_id`;
+    /// a scope id carrying another repo's slug is
+    /// `orphan_not_allowed`.
+    fn add_handover(&mut self, draft: HandoverDraft, at: Timestamp)
+    -> Result<Handover, StoreError>;
 
     /// Patches a wave and appends its `wave_update` line (D32); `at` is
     /// the audit instant alone. Its status is descriptive — no closure

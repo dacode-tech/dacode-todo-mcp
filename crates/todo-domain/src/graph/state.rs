@@ -2,8 +2,9 @@
 //! edges, its id-allocation counters, and the queries over all three.
 //!
 //! **Single-repo.** A [`Graph`] holds exactly one repository — its
-//! [`Repo`] node, that repo's epics, tasks, decisions, docs and waves,
-//! the edges between them and the counters that allocate their ids. D4
+//! [`Repo`] node, that repo's epics, tasks, decisions, docs, waves and
+//! handovers, the edges between them and the counters that allocate
+//! their ids. D4
 //! resolved storage to per-repo directories under a shared registry
 //! ("not one common database"), §8 locks per repo store and §5.2 scopes
 //! ordering to a repo, so the repo is the natural unit of state and of
@@ -28,14 +29,14 @@ use std::collections::{BTreeMap, BTreeSet, btree_map};
 use std::num::NonZeroU64;
 
 use crate::error::DomainError;
-use crate::id::{DecisionId, DocId, EpicId, RepoSlug, TaskId, WaveId};
-use crate::node::{Decision, Doc, Epic, Repo, Task, Wave};
+use crate::id::{DecisionId, DocId, EpicId, HandoverId, RepoSlug, TaskId, WaveId};
+use crate::node::{Decision, Doc, Epic, Handover, HandoverScope, Repo, Task, Wave};
 
 use super::edges::{BlockEnd, BlocksEdge};
 
 /// The per-kind id-allocation counters of §3: epics, tasks, decisions,
-/// docs and waves each get per-repo sequential integers, never reused,
-/// never renumbered — gaps are meaningful.
+/// docs, waves and handovers each get per-repo sequential integers,
+/// never reused, never renumbered — gaps are meaningful.
 ///
 /// A counter holds the **highest number issued** for its kind, `0` when
 /// nothing has been issued yet, so the first number handed out is 1 and
@@ -49,11 +50,12 @@ pub struct Counters {
     decision: u64,
     doc: u64,
     wave: u64,
+    handover: u64,
 }
 
 /// One counter's three operations: the public read of the highest number
 /// issued, the peek at the next one, and the monotonic raise. Generated
-/// per kind so the five counters cannot drift apart.
+/// per kind so the per-kind counters cannot drift apart.
 macro_rules! counter {
     ($kind:literal, $field:ident, $read:ident, $next:ident, $raise:ident) => {
         #[doc = concat!(
@@ -96,24 +98,33 @@ impl Counters {
             decision: 0,
             doc: 0,
             wave: 0,
+            handover: 0,
         }
     }
 
     /// The highest number issued per kind, as a settable value — the
     /// snapshot-restore entry point (§3's never-reuse rule: a counter
     /// whose highest-numbered node was deleted cannot be recovered from
-    /// the nodes alone). The five arguments are positional in the
-    /// per-kind order §3 lists — epic, task, decision, doc, wave — and
-    /// the persisted shape that carries them is the store's (§4.1),
-    /// named per kind there so a transposition cannot ride this
-    /// constructor into a restore.
-    pub fn from_highest(epic: u64, task: u64, decision: u64, doc: u64, wave: u64) -> Self {
+    /// the nodes alone). The six arguments are positional in the
+    /// per-kind order §3 lists — epic, task, decision, doc, wave,
+    /// handover — and the persisted shape that carries them is the
+    /// store's (§4.1), named per kind there so a transposition cannot
+    /// ride this constructor into a restore.
+    pub fn from_highest(
+        epic: u64,
+        task: u64,
+        decision: u64,
+        doc: u64,
+        wave: u64,
+        handover: u64,
+    ) -> Self {
         Self {
             epic,
             task,
             decision,
             doc,
             wave,
+            handover,
         }
     }
 
@@ -128,6 +139,13 @@ impl Counters {
     );
     counter!("doc", doc, doc, next_doc, raise_doc);
     counter!("wave", wave, wave, next_wave, raise_wave);
+    counter!(
+        "handover",
+        handover,
+        handover,
+        next_handover,
+        raise_handover
+    );
 }
 
 /// One repository's task graph: the nodes of §3, the edges of §5.1 and
@@ -163,6 +181,8 @@ pub struct Graph {
     pub(super) docs: BTreeMap<DocId, Doc>,
     /// Waves by id, ascending.
     pub(super) waves: BTreeMap<WaveId, Wave>,
+    /// Handovers by id, ascending.
+    pub(super) handovers: BTreeMap<HandoverId, Handover>,
     /// `blocks` edges indexed by source. Every entry is non-empty — an
     /// emptied one is dropped, so two graphs with the same edges are
     /// `Eq` whatever their history.
@@ -187,6 +207,7 @@ impl Graph {
             decisions: BTreeMap::new(),
             docs: BTreeMap::new(),
             waves: BTreeMap::new(),
+            handovers: BTreeMap::new(),
             blocks_out: BTreeMap::new(),
             blocks_in: BTreeMap::new(),
             relates: BTreeSet::new(),
@@ -223,6 +244,7 @@ impl Graph {
         self.counters.raise_decision(counters.decision());
         self.counters.raise_doc(counters.doc());
         self.counters.raise_wave(counters.wave());
+        self.counters.raise_handover(counters.handover());
     }
 
     /// The epic under `id`, if this graph holds one.
@@ -274,6 +296,30 @@ impl Graph {
     /// Every wave, ascending by id.
     pub fn waves(&self) -> btree_map::Values<'_, WaveId, Wave> {
         self.waves.values()
+    }
+
+    /// The handover under `id`, if this graph holds one.
+    pub fn handover(&self, id: &HandoverId) -> Option<&Handover> {
+        self.handovers.get(id)
+    }
+
+    /// Every handover, ascending by id — creation order. §10's tool
+    /// listing order is `(scope kind, scope id, handover id)` and is a
+    /// sort over this list, which is why [`HandoverScope`] derives `Ord`.
+    pub fn handovers(&self) -> btree_map::Values<'_, HandoverId, Handover> {
+        self.handovers.values()
+    }
+
+    /// The current handover for `scope`: the highest `H` id recorded
+    /// against it (D33 — "the latest per scope is current"). Total: a
+    /// scope with no recording answers `None`; whether the scope's
+    /// target still exists is the caller's question, and the epic-delete
+    /// guard is what keeps it true.
+    pub fn latest_handover(&self, scope: &HandoverScope) -> Option<&Handover> {
+        self.handovers
+            .values()
+            .rev()
+            .find(|handover| &handover.scope == scope)
     }
 
     /// The tasks whose parent is `epic`, ascending by id — §6.2 groups
@@ -370,6 +416,32 @@ impl Graph {
         } else {
             Err(DomainError::UnknownId { id: id.to_string() })
         }
+    }
+
+    /// Checks a handover's scope against this graph: a missing target is
+    /// `unknown_id`, and a scope id carrying another repo's slug is
+    /// `orphan_not_allowed` — the slug is checked first, so a foreign id
+    /// is the orphan it is even when the target is also absent here.
+    pub(super) fn require_handover_scope(&self, scope: &HandoverScope) -> Result<(), DomainError> {
+        match scope {
+            HandoverScope::Epic { id } => {
+                if id.repo() != self.slug() {
+                    return Err(DomainError::OrphanNotAllowed { id: id.to_string() });
+                }
+                if !self.epics.contains_key(id) {
+                    return Err(DomainError::UnknownId { id: id.to_string() });
+                }
+            }
+            HandoverScope::Wave { id } => {
+                if id.repo() != self.slug() {
+                    return Err(DomainError::OrphanNotAllowed { id: id.to_string() });
+                }
+                if !self.waves.contains_key(id) {
+                    return Err(DomainError::UnknownId { id: id.to_string() });
+                }
+            }
+        }
+        Ok(())
     }
 
     /// [`Graph::require_end`] for the one kind that is never an epic or
@@ -542,6 +614,7 @@ mod tests {
         assert_eq!(graph.decisions().count(), 0);
         assert_eq!(graph.docs().count(), 0);
         assert_eq!(graph.waves().count(), 0);
+        assert_eq!(graph.handovers().count(), 0);
         assert!(graph.blocks_edges().is_empty());
         assert!(graph.relates_pairs().is_empty());
         // Queries on a node the graph does not hold are empty, not a
@@ -564,6 +637,7 @@ mod tests {
         assert_eq!(counters.decision(), 0);
         assert_eq!(counters.doc(), 0);
         assert_eq!(counters.wave(), 0);
+        assert_eq!(counters.handover(), 0);
     }
 
     #[test]
@@ -584,14 +658,15 @@ mod tests {
 
     #[test]
     fn counters_from_highest_pins_each_kind_independently() {
-        // Five positional arguments, five distinct values: a
+        // Six positional arguments, six distinct values: a
         // transposition cannot pass this test.
-        let counters = Counters::from_highest(1, 2, 3, 4, 5);
+        let counters = Counters::from_highest(1, 2, 3, 4, 5, 6);
         assert_eq!(counters.epic(), 1);
         assert_eq!(counters.task(), 2);
         assert_eq!(counters.decision(), 3);
         assert_eq!(counters.doc(), 4);
         assert_eq!(counters.wave(), 5);
+        assert_eq!(counters.handover(), 6);
         // The restore lands as if those numbers had been issued: the next
         // of each kind continues above its restored highest.
         assert_eq!(counters.next_epic(), NonZeroU64::new(2));
@@ -599,34 +674,37 @@ mod tests {
         assert_eq!(counters.next_decision(), NonZeroU64::new(4));
         assert_eq!(counters.next_doc(), NonZeroU64::new(5));
         assert_eq!(counters.next_wave(), NonZeroU64::new(6));
+        assert_eq!(counters.next_handover(), NonZeroU64::new(7));
     }
 
     #[test]
     fn raise_counters_to_is_monotonic_per_kind() {
         let mut graph = Graph::new(repo());
-        graph.raise_counters_to(Counters::from_highest(5, 6, 7, 8, 9));
+        graph.raise_counters_to(Counters::from_highest(5, 6, 7, 8, 9, 10));
         assert_eq!(
             (
                 graph.counters().epic(),
                 graph.counters().task(),
                 graph.counters().decision(),
                 graph.counters().doc(),
-                graph.counters().wave()
+                graph.counters().wave(),
+                graph.counters().handover()
             ),
-            (5, 6, 7, 8, 9)
+            (5, 6, 7, 8, 9, 10)
         );
 
         // A smaller set changes nothing — per kind, not all-or-nothing.
-        graph.raise_counters_to(Counters::from_highest(9, 1, 7, 0, 2));
+        graph.raise_counters_to(Counters::from_highest(9, 1, 7, 0, 2, 3));
         assert_eq!(
             (
                 graph.counters().epic(),
                 graph.counters().task(),
                 graph.counters().decision(),
                 graph.counters().doc(),
-                graph.counters().wave()
+                graph.counters().wave(),
+                graph.counters().handover()
             ),
-            (9, 6, 7, 8, 9)
+            (9, 6, 7, 8, 9, 10)
         );
     }
 

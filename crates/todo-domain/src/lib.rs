@@ -17,13 +17,14 @@
 //!
 //! Current surface (spec §3 and §5): the core value types — identity
 //! ([`RepoSlug`], the typed node ids [`TaskId`]/[`EpicId`]/
-//! [`DecisionId`]/[`DocId`]/[`WaveId`]), time values ([`Timestamp`],
-//! [`Date`]), [`References`], the status/kind vocabularies with the
-//! closure discipline ([`Task::validate`], [`Decision::validate`]), the
-//! §15 size vocabulary and rewards half ([`Size`], [`RewardsConfig`],
-//! [`reward()`] — the computation, with the task's `estimate` as the
-//! vocabulary's storage half), and the six node structs ([`Repo`],
-//! [`Epic`], [`Task`], [`Decision`], [`Doc`], [`Wave`]) —
+//! [`DecisionId`]/[`DocId`]/[`WaveId`]/[`HandoverId`]), time values
+//! ([`Timestamp`], [`Date`]), [`References`], the status/kind
+//! vocabularies with the closure discipline ([`Task::validate`],
+//! [`Decision::validate`]), the §15 size vocabulary and rewards half
+//! ([`Size`], [`RewardsConfig`], [`reward()`] — the computation, with
+//! the task's `estimate` as the vocabulary's storage half), and the
+//! seven node structs ([`Repo`], [`Epic`], [`Task`], [`Decision`],
+//! [`Doc`], [`Wave`], [`Handover`]) —
 //! plus the in-memory task graph over them: [`Graph`] holds one
 //! repository's nodes, its §5.1 edges and the §3 id-allocation counters,
 //! enforcing the `parent` tree, the acyclic `blocks` DAG
@@ -80,11 +81,11 @@ mod time;
 pub use error::{DomainError, ErrorCode, ValueError};
 pub use graph::{
     BlockEnd, Blocker, BlocksEdge, Counters, DecisionCounts, DecisionDraft, DeferredSummary,
-    DocDraft, EpicDraft, Graph, NextItem, NextItems, NextTask, OpenTotals, StatusCounts,
-    StatusSummary, TaskDraft, TaskFilter, TaskRow, WaveDraft,
+    DocDraft, EpicDraft, Graph, HandoverDraft, NextItem, NextItems, NextTask, OpenTotals,
+    StatusCounts, StatusSummary, TaskDraft, TaskFilter, TaskRow, WaveDraft,
 };
-pub use id::{DecisionId, DocId, EpicId, MAX_SLUG_LEN, RepoSlug, TaskId, WaveId};
-pub use node::{Confidence, Decision, Doc, Epic, Repo, Task, Wave};
+pub use id::{DecisionId, DocId, EpicId, HandoverId, MAX_SLUG_LEN, RepoSlug, TaskId, WaveId};
+pub use node::{Confidence, Decision, Doc, Epic, Handover, HandoverScope, Repo, Task, Wave};
 pub use reference::{Reference, ReferenceKind, References};
 pub use reward::{
     BaseCosts, KindMultipliers, PriorityMultipliers, Reward, RewardInput, RewardsConfig, Size,

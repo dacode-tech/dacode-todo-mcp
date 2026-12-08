@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::str::FromStr;
 
 use tempfile::TempDir;
-use todo_domain::RepoSlug;
+use todo_domain::{HandoverScope, RepoSlug};
 use todo_store::{BlocksEdgeDto, FORMAT_VERSION, JsonlStore, Store, StoreError};
 
 use super::fixtures::{
@@ -139,6 +139,53 @@ fn a_wave_counter_below_its_live_id_is_damage() {
 
     let error = expect_snapshot_fault(&path, "wave counter holds 0");
     assert_eq!(error.code(), "corrupt_store");
+}
+
+#[test]
+fn a_handover_counter_below_its_live_id_is_damage() {
+    // The counter-coverage check extends to the handover kind (D33): a
+    // document holding H1 while its handover counter says 0 would
+    // re-issue the number on the next allocation.
+    let dir = TempDir::new().unwrap();
+    let path = log_path(&dir);
+    let mut store = build_golden_store(&path);
+    store.snapshot().unwrap();
+    drop(store);
+    let mut mirror = SnapshotMirror::read(&path);
+    assert_eq!(mirror.handovers.len(), 1, "the base document holds H1");
+    assert_eq!(mirror.counters.handover, 1);
+    mirror.counters.handover = 0;
+    mirror.write(&path);
+
+    let error = expect_snapshot_fault(&path, "handover counter holds 0");
+    assert_eq!(error.code(), "corrupt_store");
+    assert!(
+        error.to_string().contains("camera:H1"),
+        "the report names the live id: {error}"
+    );
+}
+
+#[test]
+fn a_handover_scope_the_document_lacks_is_damage() {
+    // The restore path re-validates a handover's scope against the graph
+    // the document describes (D33): a scope naming an absent epic is the
+    // store's named corruption, not a panic.
+    let dir = TempDir::new().unwrap();
+    let path = log_path(&dir);
+    let mut store = build_golden_store(&path);
+    store.snapshot().unwrap();
+    drop(store);
+    let mut mirror = SnapshotMirror::read(&path);
+    assert_eq!(mirror.handovers.len(), 1, "the base document holds H1");
+    mirror.handovers[0].scope = HandoverScope::Epic { id: epic_id(9) };
+    mirror.write(&path);
+
+    let error = expect_snapshot_fault(&path, "camera:E9");
+    assert_eq!(error.code(), "corrupt_store");
+    assert!(
+        error.to_string().contains("contradicts itself"),
+        "the restore path reports it: {error}"
+    );
 }
 
 #[test]

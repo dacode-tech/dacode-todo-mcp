@@ -16,10 +16,10 @@
 use std::fs;
 
 use todo_domain::{
-    BlockEnd, BlocksEdge, Decision, DecisionId, Doc, DocId, Epic, EpicId, Graph, Repo, RepoSlug,
-    RewardInput, RewardsConfig, Size, Status, Task, TaskId, Timestamp, Wave, WaveId,
+    BlockEnd, BlocksEdge, Decision, DecisionDraft, DecisionId, Doc, DocDraft, DocId, Epic,
+    EpicDraft, EpicId, Graph, Handover, HandoverDraft, Repo, RepoSlug, RewardInput, RewardsConfig,
+    Size, Status, Task, TaskDraft, TaskId, Timestamp, Wave, WaveDraft, WaveId,
 };
-use todo_domain::{DecisionDraft, DocDraft, EpicDraft, TaskDraft, WaveDraft};
 
 use crate::FORMAT_VERSION;
 use crate::codec::to_bytes;
@@ -252,6 +252,22 @@ impl Store for JsonlStore {
             wave: wave.clone(),
         })?;
         Ok(wave)
+    }
+
+    fn add_handover(
+        &mut self,
+        draft: HandoverDraft,
+        at: Timestamp,
+    ) -> Result<Handover, StoreError> {
+        let handover = self
+            .graph
+            .add_handover(draft, at.clone())
+            .map_err(StoreError::Domain)?;
+        self.append(&Event::HandoverAdd {
+            ts: at,
+            handover: handover.clone(),
+        })?;
+        Ok(handover)
     }
 
     fn update_wave(

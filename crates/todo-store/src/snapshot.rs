@@ -85,6 +85,13 @@
 //! marker — a log-header field (f14's decision), a signed-format change
 //! moving `event_log.v3.golden` — so it is documented, not built.
 //!
+//! Over the 600-line target by recorded exception (`_rust.md`, board
+//! §5/U119): the document, its restore and its log cross-checks are one
+//! format unit, and a format change reads as one diff. The split, when
+//! the document next grows, is the log cross-checks
+//! ([`SnapshotDocument::reconcile_with_log`] and its detail constants)
+//! into a sibling module.
+//!
 //! # Durability: no directory fsync (f16, closed by decision)
 //!
 //! Neither the registry's rename (t11) nor the renames here are followed
@@ -112,7 +119,7 @@ use std::path::{Path, PathBuf};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use todo_domain::{
-    Counters, Decision, Doc, DomainError, Epic, Graph, Repo, RepoSlug, Task, TaskId, Wave,
+    Counters, Decision, Doc, DomainError, Epic, Graph, Handover, Repo, RepoSlug, Task, TaskId, Wave,
 };
 
 use crate::FORMAT_VERSION;
@@ -156,6 +163,10 @@ pub(crate) struct SnapshotDocument {
     /// field and reads as the empty set.
     #[serde(default)]
     pub(crate) waves: Vec<Wave>,
+    /// Every handover, ascending by id (D33). A v3 snapshot written
+    /// before D33 carries no field and reads as the empty set.
+    #[serde(default)]
+    pub(crate) handovers: Vec<Handover>,
     /// Every `blocks` edge in [`Graph::blocks_edges`]' total order, in
     /// the log's own edge spelling — one DTO for both files.
     pub(crate) blocks: Vec<BlocksEdgeDto>,
@@ -223,6 +234,10 @@ pub(crate) struct CountersDto {
     /// field and reads as zero.
     #[serde(default)]
     pub(crate) wave: u64,
+    /// The highest handover number issued (D33). A v3 snapshot written
+    /// before D33 carries no field and reads as zero.
+    #[serde(default)]
+    pub(crate) handover: u64,
 }
 
 impl From<Counters> for CountersDto {
@@ -233,6 +248,7 @@ impl From<Counters> for CountersDto {
             decision: counters.decision(),
             doc: counters.doc(),
             wave: counters.wave(),
+            handover: counters.handover(),
         }
     }
 }
@@ -252,6 +268,7 @@ impl SnapshotDocument {
             decisions: graph.decisions().cloned().collect(),
             docs: graph.docs().cloned().collect(),
             waves: graph.waves().cloned().collect(),
+            handovers: graph.handovers().cloned().collect(),
             blocks: graph.blocks_edges().into_iter().map(Into::into).collect(),
             relates: graph.relates_pairs(),
         }
@@ -329,8 +346,9 @@ impl SnapshotDocument {
     /// unit).
     ///
     /// The nodes go through the domain's explicit-id inserts in document
-    /// order — epics before tasks, so every task's parent exists — and
-    /// **without** the log replay's sequential-id check: a snapshot
+    /// order — epics and waves before the nodes that reference them, so
+    /// every parent and every scope resolves — and **without** the log
+    /// replay's sequential-id check: a snapshot
     /// legitimately holds cascade gaps, which is the whole reason the
     /// counters ride along. The counters are restored **last**, so the
     /// inserts' own raise-to-max runs first and the restore only adds the
@@ -360,6 +378,11 @@ impl SnapshotDocument {
         for wave in self.waves {
             graph.insert_wave(wave).map_err(contradicted)?;
         }
+        // A handover's scope is a reference into the graph, so its
+        // targets are already in place.
+        for handover in self.handovers {
+            graph.insert_handover(handover).map_err(contradicted)?;
+        }
         for task in self.tasks {
             graph.insert_task(task).map_err(contradicted)?;
         }
@@ -382,6 +405,7 @@ impl SnapshotDocument {
             self.counters.decision,
             self.counters.doc,
             self.counters.wave,
+            self.counters.handover,
         ));
         Ok(graph)
     }
@@ -518,6 +542,11 @@ fn check_counter_coverage(graph: &Graph, counters: &CountersDto) -> Result<(), S
     for wave in graph.waves() {
         if wave.id.number() > counters.wave {
             return Err(uncovered("wave", counters.wave, &wave.id));
+        }
+    }
+    for handover in graph.handovers() {
+        if handover.id.number() > counters.handover {
+            return Err(uncovered("handover", counters.handover, &handover.id));
         }
     }
     Ok(())

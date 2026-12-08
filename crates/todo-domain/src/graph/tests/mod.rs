@@ -10,19 +10,20 @@
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use crate::node::{Confidence, Decision, Doc, Epic, Repo, Task, Wave};
+use crate::node::{Confidence, Decision, Doc, Epic, Handover, HandoverScope, Repo, Task, Wave};
 use crate::reference::References;
 use crate::status::{DecisionStatus, Priority, Status, TaskKind};
 use crate::testcodec::to_bytes;
 use crate::time::{Date, Timestamp};
 use crate::{
     BlockEnd, BlocksEdge, DecisionDraft, DecisionId, DocDraft, DocId, DomainError, EpicDraft,
-    EpicId, Graph, RepoSlug, TaskDraft, TaskId, WaveDraft, WaveId,
+    EpicId, Graph, HandoverDraft, HandoverId, RepoSlug, TaskDraft, TaskId, WaveDraft, WaveId,
 };
 
 mod alloc;
 mod cycles;
 mod edges;
+mod handovers;
 mod items;
 mod list;
 mod order;
@@ -81,6 +82,10 @@ pub(super) fn wave_id(number: u64) -> WaveId {
     WaveId::from_str(&format!("{SLUG}:W{number}")).unwrap()
 }
 
+pub(super) fn handover_id(number: u64) -> HandoverId {
+    HandoverId::from_str(&format!("{SLUG}:H{number}")).unwrap()
+}
+
 /// Foreign-slug ids, so the generator can attack the id half of
 /// [`Graph::in_scope`] as well as the `repo`-field half (see `Forge` in
 /// `seeded.rs`).
@@ -102,6 +107,10 @@ pub(super) fn other_doc_id(number: u64) -> DocId {
 
 pub(super) fn other_wave_id(number: u64) -> WaveId {
     WaveId::from_str(&format!("{OTHER}:W{number}")).unwrap()
+}
+
+pub(super) fn other_handover_id(number: u64) -> HandoverId {
+    HandoverId::from_str(&format!("{OTHER}:H{number}")).unwrap()
 }
 
 /// A graph holding only its repo node.
@@ -171,6 +180,18 @@ pub(super) fn wave_draft(title: &str) -> WaveDraft {
     }
 }
 
+/// A whole handover draft scoped to `scope`, every field present.
+pub(super) fn handover_draft(scope: HandoverScope) -> HandoverDraft {
+    HandoverDraft {
+        scope,
+        workspace: "main, at abc1234; three crates.".to_owned(),
+        landed: "the slice landed".to_owned(),
+        next_step: "the next slice".to_owned(),
+        blocked_on: "nothing".to_owned(),
+        unverified: "the wire".to_owned(),
+    }
+}
+
 pub(super) fn decision_draft(title: &str) -> DecisionDraft {
     DecisionDraft {
         title: title.to_owned(),
@@ -201,6 +222,21 @@ pub(super) fn wave_node(number: u64) -> Wave {
         description: String::new(),
         status: Status::Open,
         references: References::new(),
+    }
+}
+
+/// A whole handover node for the explicit-id path (D33).
+pub(super) fn handover_node(number: u64, scope: HandoverScope) -> Handover {
+    Handover {
+        id: handover_id(number),
+        repo: slug(),
+        scope,
+        workspace: format!("workspace {number}"),
+        landed: format!("landed {number}"),
+        next_step: "the next step".to_owned(),
+        blocked_on: "nothing".to_owned(),
+        unverified: "this fixture".to_owned(),
+        created: at(number),
     }
 }
 
@@ -378,6 +414,54 @@ pub(super) fn assert_invariants(graph: &Graph) {
         assert_eq!(wave.id.repo(), slug, "wave id {} out of scope", wave.id);
         assert!(wave.id.number() <= graph.counters().wave());
     }
+    for handover in graph.handovers() {
+        assert_eq!(
+            &handover.repo, slug,
+            "handover {} out of scope",
+            handover.id
+        );
+        assert_eq!(
+            handover.id.repo(),
+            slug,
+            "handover id {} out of scope",
+            handover.id
+        );
+        // A validated scope never dangles (D33): the target exists here
+        // and carries this repo's slug.
+        match &handover.scope {
+            HandoverScope::Epic { id } => {
+                assert_eq!(
+                    id.repo(),
+                    slug,
+                    "handover {} scope out of scope",
+                    handover.id
+                );
+                assert!(
+                    graph.epic(id).is_some(),
+                    "handover {} scopes a missing epic {id}",
+                    handover.id
+                );
+            }
+            HandoverScope::Wave { id } => {
+                assert_eq!(
+                    id.repo(),
+                    slug,
+                    "handover {} scope out of scope",
+                    handover.id
+                );
+                assert!(
+                    graph.wave(id).is_some(),
+                    "handover {} scopes a missing wave {id}",
+                    handover.id
+                );
+            }
+        }
+        assert!(
+            handover.id.number() <= graph.counters().handover(),
+            "handover {} is above its counter",
+            handover.id
+        );
+    }
     // A task's wave membership names a wave of this graph (D32).
     for task in graph.tasks() {
         if let Some(wave) = &task.wave {
@@ -537,6 +621,7 @@ pub(super) fn fingerprint(graph: &Graph) -> Vec<u8> {
     out.extend(to_bytes(&graph.decisions().cloned().collect::<Vec<_>>()).unwrap());
     out.extend(to_bytes(&graph.docs().cloned().collect::<Vec<_>>()).unwrap());
     out.extend(to_bytes(&graph.waves().cloned().collect::<Vec<_>>()).unwrap());
+    out.extend(to_bytes(&graph.handovers().cloned().collect::<Vec<_>>()).unwrap());
     let edges: Vec<String> = graph
         .blocks_edges()
         .iter()
@@ -557,6 +642,7 @@ pub(super) fn fingerprint(graph: &Graph) -> Vec<u8> {
             counters.decision(),
             counters.doc(),
             counters.wave(),
+            counters.handover(),
         ])
         .unwrap(),
     );
@@ -736,6 +822,26 @@ pub(super) fn digest(graph: &Graph) -> u64 {
         hash.text(wave.status.as_str());
         hash.references(&wave.references);
     }
+    for handover in graph.handovers() {
+        hash.number(handover.id.number());
+        hash.text(handover.repo.as_str());
+        match &handover.scope {
+            HandoverScope::Epic { id } => {
+                hash.text("E");
+                hash.number(id.number());
+            }
+            HandoverScope::Wave { id } => {
+                hash.text("W");
+                hash.number(id.number());
+            }
+        }
+        hash.text(&handover.workspace);
+        hash.text(&handover.landed);
+        hash.text(&handover.next_step);
+        hash.text(&handover.blocked_on);
+        hash.text(&handover.unverified);
+        hash.text(handover.created.as_str());
+    }
     for edge in graph.blocks_edges() {
         hash_end(&mut hash, &edge.source());
         hash_end(&mut hash, &edge.target());
@@ -750,6 +856,7 @@ pub(super) fn digest(graph: &Graph) -> u64 {
     hash.number(counters.decision());
     hash.number(counters.doc());
     hash.number(counters.wave());
+    hash.number(counters.handover());
     hash.0
 }
 

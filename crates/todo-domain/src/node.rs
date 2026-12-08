@@ -1,7 +1,6 @@
-//! The six node kinds spec §3 defines so far — [`Repo`], [`Epic`],
-//! [`Task`], [`Decision`], [`Doc`], [`Wave`] (the Handover is D33,
-//! outside this crate's current surface) — with exactly the §3 fields,
-//! no more, no fewer.
+//! The seven node kinds spec §3 defines — [`Repo`], [`Epic`],
+//! [`Task`], [`Decision`], [`Doc`], [`Wave`], [`Handover`] — with
+//! exactly the §3 fields, no more, no fewer.
 //!
 //! Serde contract (§8): derives only, field order = declaration order,
 //! no renaming (the §3 field names are the wire names), collections are
@@ -20,7 +19,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::{DecisionId, DocId, EpicId, RepoSlug, TaskId, WaveId};
+use crate::id::{DecisionId, DocId, EpicId, HandoverId, RepoSlug, TaskId, WaveId};
 use crate::reference::References;
 use crate::status::{DecisionStatus, Status, TaskKind};
 use crate::time::{Date, Timestamp};
@@ -271,6 +270,62 @@ pub struct Wave {
     pub references: References,
 }
 
+/// What a handover records about (spec §3, D33): a validated reference
+/// to an epic or a wave in the same repository — not a `parent` edge
+/// (§5.1). Serializes as `{"kind":"epic","id":"camera:E1"}` (and
+/// `"wave"` likewise).
+///
+/// The variants are declared in the ascending kind spelling (`epic`
+/// before `wave`), so the derived `Ord` sorts by kind and then by scoped
+/// id — §10's `(scope kind, scope id, handover id)` ascending, with the
+/// handover id the third key.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum HandoverScope {
+    /// A handover about one epic.
+    Epic {
+        /// The scoped epic id, e.g. `camera:E1`.
+        id: EpicId,
+    },
+    /// A handover about one wave — the cross-epic case (D33).
+    Wave {
+        /// The scoped wave id, e.g. `camera:W2`.
+        id: WaveId,
+    },
+}
+
+/// A recorded session state (spec §3, D33): one node per recording, so
+/// the history is addressable, and the highest `H` id for a scope is
+/// that scope's current handover. The five fields are structured text,
+/// not a prose body, so D10's rule that prose lives in git does not
+/// apply; a cross-epic handover rides a wave scope. It carries the
+/// creation instant alone — no update, no `references` — and the graph
+/// validates its scope against the same repo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Handover {
+    /// The handover id, e.g. `camera:H4`.
+    pub id: HandoverId,
+    /// The repo this handover belongs to (handovers attach directly to
+    /// their repo, §5.1).
+    pub repo: RepoSlug,
+    /// The epic or wave this recording is about — a validated reference,
+    /// not a parent edge.
+    pub scope: HandoverScope,
+    /// Where the session worked: branch, commit, crate and toolchain
+    /// state.
+    pub workspace: String,
+    /// What landed in this session.
+    pub landed: String,
+    /// The next step a cold session should take.
+    pub next_step: String,
+    /// What waits on the user.
+    pub blocked_on: String,
+    /// What this session did not verify.
+    pub unverified: String,
+    /// Creation time; caller-passed (§8).
+    pub created: Timestamp,
+}
+
 /// The closure discipline's presence rule: a required string is present
 /// when it carries non-whitespace content — an empty or blank field is
 /// as missing as `None`, so `closed` with `evidence: Some("")` is still
@@ -462,6 +517,22 @@ mod tests {
                 .is_ok()
         );
         assert!(decision(DecisionStatus::Open, None).validate().is_ok());
+    }
+
+    #[test]
+    fn handover_scope_orders_by_kind_then_scoped_id() {
+        // §10's `(scope kind, scope id, …)` order over the derived `Ord`:
+        // every epic scope sorts before every wave scope, and ids ascend
+        // within a kind.
+        let epic = |n: u64| HandoverScope::Epic {
+            id: EpicId::new(slug("camera"), n).unwrap(),
+        };
+        let wave = |n: u64| HandoverScope::Wave {
+            id: WaveId::new(slug("camera"), n).unwrap(),
+        };
+        assert!(epic(2) < epic(10), "numeric ascending, not lexicographic");
+        assert!(epic(10) < wave(1), "the kind dominates the scoped id");
+        assert!(wave(2) < wave(10));
     }
 
     #[test]

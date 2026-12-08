@@ -1,4 +1,4 @@
-//! The snapshot suite's shared fixtures: the golden world (five distinct
+//! The snapshot suite's shared fixtures: the golden world (six per-kind
 //! counters and numbers burned above the highest live id), the f5 world
 //! (a cascade-burned task counter), a test-local mirror of the snapshot
 //! document that the fault fixtures mutate through, and small helpers
@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use todo_domain::{
-    BlocksEdge, Confidence, Decision, DecisionDraft, DecisionStatus, Doc, DocDraft, Epic,
-    References, Repo, Status, Task, TaskId, Wave, WaveDraft,
+    BlocksEdge, Confidence, Decision, DecisionDraft, DecisionStatus, Doc, DocDraft, Epic, Handover,
+    HandoverDraft, HandoverScope, References, Repo, Status, Task, TaskId, Wave, WaveDraft,
 };
 use todo_store::{
     BlocksEdgeDto, JsonlStore, Store, StoreError, TaskPatch, WavePatch, from_bytes, to_bytes,
@@ -61,15 +61,17 @@ pub(super) fn dir_entries(dir: &Path) -> Vec<String> {
 // The fixture worlds.
 // =================================================================
 
-/// The golden's world (Decision 12): the camera repo, **five distinct
-/// counters** — epic 3, task 4, decision 1, doc 2, wave 1 — and numbers
-/// burned *above* the highest live id: the `E3` cascade takes `U3`/`U4` with it,
-/// so the task counter (4) exceeds the highest live task (U2) and the
-/// epic counter (3) the highest live epic (E2). A counter transposition
-/// or a restore that only re-derived counters from the live nodes cannot
-/// pass a golden over this state. Both repo mutables are moved *after*
-/// registration, so the document pins the **current** repo node while
-/// the log's seed holds the registration (Decision 9).
+/// The golden's world (Decision 12): the camera repo, **six per-kind
+/// counters** — epic 3, task 4, decision 1, doc 2, wave 1, handover 1 —
+/// and numbers burned *above* the highest live id: the `E3` cascade
+/// takes `U3`/`U4` with it, so the task counter (4) exceeds the highest
+/// live task (U2) and the epic counter (3) the highest live epic (E2). A
+/// counter transposition that changes a value, or a restore that only
+/// re-derived counters from the live nodes, cannot pass a golden over
+/// this state. Both repo
+/// mutables are moved *after* registration, so the document pins the
+/// **current** repo node while the log's seed holds the registration
+/// (Decision 9).
 pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
     let mut store = JsonlStore::create_log(path, repo()).unwrap();
 
@@ -224,6 +226,21 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
             },
         )
         .unwrap();
+    // One epic-scoped recording (D33), so the document pins the
+    // handover array, the scope spelling and the handover counter.
+    store
+        .add_handover(
+            HandoverDraft {
+                scope: HandoverScope::Epic { id: e1.id.clone() },
+                workspace: "main, at 49d1876; three crates.".to_owned(),
+                landed: "the wave slice landed.".to_owned(),
+                next_step: "the handover slice.".to_owned(),
+                blocked_on: "nothing.".to_owned(),
+                unverified: "the handover tools do not exist yet.".to_owned(),
+            },
+            at("2026-09-25T10:18:00Z"),
+        )
+        .unwrap();
     store
         .set_repo_path(
             "/srv/checkouts/camera".to_owned(),
@@ -241,10 +258,11 @@ pub(super) fn build_golden_store(path: &Path) -> JsonlStore {
             counters.task(),
             counters.decision(),
             counters.doc(),
-            counters.wave()
+            counters.wave(),
+            counters.handover()
         ),
-        (3, 4, 1, 2, 1),
-        "the golden fixture's counters are distinct per kind"
+        (3, 4, 1, 2, 1, 1),
+        "the golden fixture's per-kind counters"
     );
     store
 }
@@ -349,6 +367,7 @@ pub(super) struct SnapshotMirror {
     pub(super) decisions: Vec<Decision>,
     pub(super) docs: Vec<Doc>,
     pub(super) waves: Vec<Wave>,
+    pub(super) handovers: Vec<Handover>,
     pub(super) blocks: Vec<BlocksEdgeDto>,
     /// The wire shape of a relates pair — a two-element array of id
     /// strings — as a nested `Vec` rather than the document's tuple: the
@@ -367,6 +386,7 @@ pub(super) struct CountersMirror {
     pub(super) decision: u64,
     pub(super) doc: u64,
     pub(super) wave: u64,
+    pub(super) handover: u64,
 }
 
 impl SnapshotMirror {
@@ -396,6 +416,38 @@ pub(super) fn with_unknown_field(bytes: &[u8]) -> Vec<u8> {
         1,
     )
     .into_bytes()
+}
+
+/// Removes the named top-level array field — the key, its bracketed
+/// value and one separating comma — from a real document, leaving every
+/// other byte alone. The version-pair fixtures strip a newer format's
+/// fields this way.
+pub(super) fn strip_array(text: &str, name: &str) -> String {
+    let key = format!("\"{name}\":[");
+    let start = text
+        .find(&key)
+        .unwrap_or_else(|| panic!("the document carries a {name} array"));
+    let bytes = text.as_bytes();
+    let mut depth = 0usize;
+    let mut end = None;
+    for (index, byte) in bytes.iter().enumerate().skip(start) {
+        match byte {
+            b'[' => depth += 1,
+            b']' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(index + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut end = end.expect("the array closes");
+    if bytes.get(end) == Some(&b',') {
+        end += 1;
+    }
+    format!("{}{}", &text[..start], &text[end..])
 }
 
 /// Asserts that opening `log`, whose snapshot has been damaged, fails

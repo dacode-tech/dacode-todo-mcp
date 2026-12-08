@@ -120,8 +120,9 @@ pub use store::{Compaction, Store, TaskClosure};
 ///
 /// Version 3 (D32/D33, signed 2026-12-08) is a strict superset of 2:
 /// the `wave_add`/`wave_update` event kinds, the wave node, and the
-/// optional `wave` on a task and its patches — the wave half; the
-/// handover half of the version lands with D33/U106. Version 2 (§15,
+/// optional `wave` on a task and its patches — the wave half — plus
+/// the `handover_add` event kind and the handover node with its
+/// snapshot array and counter. Version 2 (§15,
 /// D23) was itself a strict superset of 1: the `estimate` on
 /// task-creation events (absent reads as `None`), the `reward_grant`
 /// and `reward_reflect` event kinds, and the per-root config document.
@@ -130,9 +131,9 @@ pub use store::{Compaction, Store, TaskClosure};
 /// and a write-capable open migrates a v2 log's header in place.
 pub const FORMAT_VERSION: u32 = 3;
 
-/// The predecessor format this build reads as a strict superset (D32,
-/// signed 2026-12-08): a v2 store — log, registry, snapshot, config —
-/// replays identically under the v3 reader. A write-capable open
+/// The predecessor format this build reads as a strict superset
+/// (D32/D33, signed 2026-12-08): a v2 store — log, registry, snapshot,
+/// config — replays identically under the v3 reader. A write-capable open
 /// migrates a v2 log's header in place, and a save rewrites a v2
 /// config at the current version. Anything older is damage this build
 /// never wrote and reports as [`StoreError::VersionMismatch`];

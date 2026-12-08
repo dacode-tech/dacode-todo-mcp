@@ -34,8 +34,8 @@ mod golden {
 
     use todo_domain::{
         BlocksEdge, Confidence, Date, Decision, DecisionStatus, Doc, Epic, EpicDraft, Graph,
-        Priority, Reference, ReferenceKind, References, Repo, RepoSlug, Status, Task, TaskDraft,
-        TaskId, TaskKind, Timestamp, Wave,
+        Handover, HandoverScope, Priority, Reference, ReferenceKind, References, Repo, RepoSlug,
+        Status, Task, TaskDraft, TaskId, TaskKind, Timestamp, Wave,
     };
     use todo_store::{FORMAT_VERSION, StoreError, from_bytes, to_bytes};
 
@@ -207,6 +207,24 @@ mod golden {
         }
     }
 
+    fn sample_handover() -> Handover {
+        // Every field populated, the scope an epic: the store golden pins
+        // the node and the `{kind,id}` scope spelling (D33).
+        Handover {
+            id: "camera:H4".parse().unwrap(),
+            repo: slug("camera"),
+            scope: HandoverScope::Epic {
+                id: "camera:E2".parse().unwrap(),
+            },
+            workspace: "main, at 49d1876; three crates.".to_owned(),
+            landed: "the wave slice landed.".to_owned(),
+            next_step: "the handover slice.".to_owned(),
+            blocked_on: "nothing.".to_owned(),
+            unverified: "the handover tools.".to_owned(),
+            created: ts("2026-10-03T09:00:00Z"),
+        }
+    }
+
     /// The golden's bytes: every node kind's fixture, one compact JSON
     /// object per line (JSONL — the event log's line discipline,
     /// human-auditable per §4), in `node.rs` declaration order, LF
@@ -220,6 +238,7 @@ mod golden {
             to_bytes(&sample_decision()).unwrap(),
             to_bytes(&sample_doc()).unwrap(),
             to_bytes(&sample_wave()).unwrap(),
+            to_bytes(&sample_handover()).unwrap(),
         ] {
             out.extend_from_slice(&line);
             out.push(b'\n');
@@ -294,6 +313,34 @@ mod golden {
     // =================================================================
 
     #[test]
+    fn a_handover_scope_serializes_as_kind_and_scoped_id() {
+        // §3/D33's exact wire spelling, both kinds: the tag first, then
+        // the scoped id.
+        let epic = HandoverScope::Epic {
+            id: "camera:E2".parse().unwrap(),
+        };
+        assert_eq!(
+            to_bytes(&epic).unwrap(),
+            br#"{"kind":"epic","id":"camera:E2"}"#
+        );
+        let wave = HandoverScope::Wave {
+            id: "camera:W2".parse().unwrap(),
+        };
+        assert_eq!(
+            to_bytes(&wave).unwrap(),
+            br#"{"kind":"wave","id":"camera:W2"}"#
+        );
+        assert_eq!(
+            from_bytes::<HandoverScope>(&to_bytes(&epic).unwrap()).unwrap(),
+            epic
+        );
+        assert_eq!(
+            from_bytes::<HandoverScope>(&to_bytes(&wave).unwrap()).unwrap(),
+            wave
+        );
+    }
+
+    #[test]
     fn serialize_nodes_matches_its_golden() {
         // The golden name embeds FORMAT_VERSION, so bumping the format
         // without landing the new golden fails as "missing golden".
@@ -354,6 +401,10 @@ mod golden {
             to_bytes(&sample_wave()).unwrap(),
             to_bytes(&sample_wave()).unwrap()
         );
+        assert_eq!(
+            to_bytes(&sample_handover()).unwrap(),
+            to_bytes(&sample_handover()).unwrap()
+        );
 
         // A Vec<TaskId> — the shape §5.2 orders and t13's dump prints.
         let ids = parse_ids(["camera:U7", "camera:U3", "camera:U42"]);
@@ -376,6 +427,7 @@ mod golden {
         round_trip_is_byte_stable(&sample_decision());
         round_trip_is_byte_stable(&sample_doc());
         round_trip_is_byte_stable(&sample_wave());
+        round_trip_is_byte_stable(&sample_handover());
     }
 
     #[test]

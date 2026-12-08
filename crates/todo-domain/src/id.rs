@@ -3,16 +3,16 @@
 //!
 //! A [`RepoSlug`] is the immutable key of a repository; its display name
 //! and filesystem path are mutable attributes living on the `Repo` node
-//! (spec §7), never part of identity. Epics, tasks, decisions, docs and
-//! waves get per-repo sequential integers per kind — allocated by the
-//! server, never reused, never renumbered, gaps meaningful. Allocation
-//! itself (counters, next-id) is graph logic and lives in
-//! [`crate::Graph`]; this module owns the id *types*: construction,
-//! parse, format, ordering.
+//! (spec §7), never part of identity. Epics, tasks, decisions, docs,
+//! waves and handovers get per-repo sequential integers per kind —
+//! allocated by the server, never reused, never renumbered, gaps
+//! meaningful. Allocation itself (counters, next-id) is graph logic and
+//! lives in [`crate::Graph`]; this module owns the id *types*:
+//! construction, parse, format, ordering.
 //!
 //! Display/parse format is `<slug>:<prefix><n>` with the per-kind prefix
-//! of §3 — task `U`, epic `E`, decision `D`, doc `S`, wave `W`:
-//! `camera:U7`, `camera:D3`, `camera:W2`. Parsing accepts exactly what
+//! of §3 — task `U`, epic `E`, decision `D`, doc `S`, wave `W`, handover
+//! `H`: `camera:U7`, `camera:D3`, `camera:W2`, `camera:H4`. Parsing accepts exactly what
 //! formatting produces, so parse→format is byte-identical on every
 //! accepted string; leading zeros are rejected because formatting never
 //! emits them.
@@ -94,7 +94,7 @@ impl<'de> Deserialize<'de> for RepoSlug {
     }
 }
 
-/// Builds the five typed node ids of §3. Each is an immutable
+/// Builds the six typed node ids of §3. Each is an immutable
 /// (slug, number) pair with its per-kind display prefix; ordering is
 /// slug first, then number ascending — the total order §5.2's task-id
 /// tiebreaker relies on.
@@ -214,6 +214,11 @@ node_id!(
     'W',
     "A wave id (`W` prefix), e.g. `camera:W2` — a repo-scoped parallel-work grouping (D32)."
 );
+node_id!(
+    HandoverId,
+    'H',
+    "A handover id (`H` prefix), e.g. `camera:H4` — one recorded session state (D33)."
+);
 
 #[cfg(test)]
 mod tests {
@@ -296,6 +301,10 @@ mod tests {
             WaveId::new(slug("camera"), 2).unwrap().to_string(),
             "camera:W2"
         );
+        assert_eq!(
+            HandoverId::new(slug("camera"), 4).unwrap().to_string(),
+            "camera:H4"
+        );
     }
 
     #[test]
@@ -315,6 +324,9 @@ mod tests {
         }
         for s in ["camera:W1", "ikvm-html:W12"] {
             assert_eq!(WaveId::from_str(s).unwrap().to_string(), s);
+        }
+        for s in ["camera:H1", "ikvm-html:H12"] {
+            assert_eq!(HandoverId::from_str(s).unwrap().to_string(), s);
         }
     }
 
@@ -361,6 +373,7 @@ mod tests {
         assert!(DecisionId::new(slug("camera"), 0).is_err());
         assert!(DocId::new(slug("camera"), 0).is_err());
         assert!(WaveId::new(slug("camera"), 0).is_err());
+        assert!(HandoverId::new(slug("camera"), 0).is_err());
     }
 
     #[test]
@@ -393,6 +406,7 @@ mod tests {
         assert_eq!(DecisionId::PREFIX, 'D');
         assert_eq!(DocId::PREFIX, 'S');
         assert_eq!(WaveId::PREFIX, 'W');
+        assert_eq!(HandoverId::PREFIX, 'H');
     }
 
     #[test]

@@ -67,8 +67,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 
 use todo_domain::{
     BlocksEdge, Confidence, Date, Decision, DecisionId, DecisionStatus, Doc, DocId, DomainError,
-    Epic, EpicId, Graph, Priority, References, Repo, Reward, Size, Status, Task, TaskId, TaskKind,
-    Timestamp, Wave, WaveId,
+    Epic, EpicId, Graph, Handover, Priority, References, Repo, Reward, Size, Status, Task, TaskId,
+    TaskKind, Timestamp, Wave, WaveId,
 };
 
 use crate::FORMAT_VERSION;
@@ -151,6 +151,15 @@ pub enum Event {
         ts: Timestamp,
         /// The allocated wave.
         wave: Wave,
+    },
+    /// A handover the graph allocated: the stored node, id included
+    /// (D33). One line per recording; the node's `created` is the audit
+    /// instant by construction.
+    HandoverAdd {
+        /// The audit instant — the handover's `created` by construction.
+        ts: Timestamp,
+        /// The allocated handover.
+        handover: Handover,
     },
     /// An epic patched in place.
     EpicUpdate {
@@ -329,6 +338,7 @@ impl Event {
             Self::DecisionAdd { .. } => "decision_add",
             Self::DocRegister { .. } => "doc_register",
             Self::WaveAdd { .. } => "wave_add",
+            Self::HandoverAdd { .. } => "handover_add",
             Self::EpicUpdate { .. } => "epic_update",
             Self::TaskUpdate { .. } => "task_update",
             Self::WaveUpdate { .. } => "wave_update",
@@ -371,6 +381,7 @@ impl Event {
             | Self::DecisionAdd { ts, .. }
             | Self::DocRegister { ts, .. }
             | Self::WaveAdd { ts, .. }
+            | Self::HandoverAdd { ts, .. }
             | Self::EpicUpdate { ts, .. }
             | Self::TaskUpdate { ts, .. }
             | Self::WaveUpdate { ts, .. }
@@ -862,6 +873,16 @@ pub fn replay_step(graph: &mut Graph, event: &Event) -> Result<(), ReplayFault> 
         Event::WaveAdd { wave, .. } => {
             expect_sequential(graph.counters().wave(), &wave.id, wave.id.number())?;
             graph.insert_wave(wave.clone()).map_err(ReplayFault::Domain)
+        }
+        Event::HandoverAdd { handover, .. } => {
+            expect_sequential(
+                graph.counters().handover(),
+                &handover.id,
+                handover.id.number(),
+            )?;
+            graph
+                .insert_handover(handover.clone())
+                .map_err(ReplayFault::Domain)
         }
         // An epic carries no timestamps (§3), so `update_epic` takes no
         // `at` and the event's `ts` is the audit record alone. A wave is

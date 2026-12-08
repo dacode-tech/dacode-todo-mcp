@@ -9,7 +9,7 @@
 //! business (§6, M3), and the persisted shape is the store's (§4.1).
 
 use crate::id::{EpicId, WaveId};
-use crate::node::Confidence;
+use crate::node::{Confidence, HandoverScope};
 use crate::reference::References;
 use crate::reward::Size;
 use crate::status::{DecisionStatus, Priority, Status, TaskKind};
@@ -82,6 +82,26 @@ pub struct WaveDraft {
     pub status: Status,
     /// External references (D10).
     pub references: References,
+}
+
+/// The fields a `handover_add` supplies (§6, D33): everything
+/// [`crate::Handover`] holds except the identity the graph allocates and
+/// the creation instant the caller passes separately. The scope is a
+/// validated reference, checked against this graph on insert.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HandoverDraft {
+    /// The epic or wave this recording is about.
+    pub scope: HandoverScope,
+    /// Where the session worked.
+    pub workspace: String,
+    /// What landed in this session.
+    pub landed: String,
+    /// The next step a cold session should take.
+    pub next_step: String,
+    /// What waits on the user.
+    pub blocked_on: String,
+    /// What this session did not verify.
+    pub unverified: String,
 }
 
 /// The fields a `decision_add` supplies (§6, D10): everything a
