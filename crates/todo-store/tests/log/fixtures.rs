@@ -3,9 +3,9 @@
 //! `event_log` golden pins), and the byte-level helpers the corruption
 //! fixtures splice with.
 //!
-//! The tests themselves live in the sibling [`super::replay`] and
-//! [`super::corrupt`] modules; nothing here is a test, so this module
-//! contributes no test names of its own.
+//! The tests themselves live in the sibling [`super::replay`],
+//! [`super::corrupt`] and [`super::unblock`] modules; nothing here is a
+//! test, so this module contributes no test names of its own.
 
 use std::fs;
 use std::path::{Path, PathBuf};
