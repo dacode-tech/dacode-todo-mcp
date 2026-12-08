@@ -4,13 +4,14 @@
 //! `close_task`'s reward emission and `log_reflection`.
 //!
 //! The engine's own mechanics — the bare-path constructors, the append
-//! discipline, the snapshot-aware replay, the header migration — stay
-//! in the parent module; this one is the surface the trait names, and
-//! it reaches the engine through the store's own private helpers
-//! (`append`, `log_len`, `reopen_log`, `load_rewards_config`) exactly
-//! as it did before the split. The crash-safety arguments moved with
-//! their code: `compact`'s step order is documented beside it, and the
-//! closure's grant path carries §15's atomicity notes.
+//! discipline, the header migration — stay in the parent module, with the
+//! pre-append guard and replay in its `guard`/`replay` submodules; this
+//! one is the surface the trait names, and it reaches the engine through
+//! the store's own private helpers (`append`, `log_len`, `reopen_log`,
+//! `load_rewards_config`) exactly as it did before the split. The
+//! crash-safety arguments moved with their code: `compact`'s step order
+//! is documented beside it, and the closure's grant path carries §15's
+//! atomicity notes.
 
 use std::fs;
 
