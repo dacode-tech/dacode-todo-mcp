@@ -894,10 +894,12 @@ execute at all skips the window (the failure mode answers at once);
 a connect that succeeds but dies before the preamble write folds
 back into the window. The spawned child's handle is carried for the
 shim's whole life and reaped when it exits — in the connect loop, on
-the reconnect path, while the degraded failure mode serves and at
-teardown — so a daemon killed after the window, during a live proxy
-session or the degraded serve, leaves no zombie under the shim
-(U121, U122). The failure mode
+the reconnect path, while the degraded failure mode serves (its
+initialize window included: the ticker runs beside the serve future
+before the client's handshake) and at teardown — so a daemon killed
+after the window, during a live proxy session or the degraded serve
+before or after the handshake, leaves no zombie under the shim
+(U121, U122, U123). The failure mode
 (D25's no fallback,
 deliberately): the shim becomes a degraded MCP server over stdio —
 the initialize handshake byte-identical to the daemon's (the same

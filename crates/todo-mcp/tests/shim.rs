@@ -13,12 +13,14 @@
 //! connect window reaped while the shim still lives (U121 — the
 //! spawned handle is carried, not dropped at connect success); the
 //! daemon killed during the degraded serve reaped (U122 — the
-//! degraded arm reaps on a ticker while the failure mode waits); and
-//! the abnormal end — the daemon lost mid-session beyond the
-//! reconnect's recovery, exiting 1 without waiting for the client's
-//! still-open stdin (the binary's bounded teardown, pinned by a test
-//! that hung on the pre-fix code; the reconnect's success path is the
-//! update suite's, U67).
+//! degraded arm reaps on a ticker while the failure mode waits); the
+//! daemon killed inside the degraded mode's initialize window reaped
+//! too (U123 — the ticker runs beside the serve future, before the
+//! client's handshake); and the abnormal end — the daemon lost
+//! mid-session beyond the reconnect's recovery, exiting 1 without
+//! waiting for the client's still-open stdin (the binary's bounded
+//! teardown, pinned by a test that hung on the pre-fix code; the
+//! reconnect's success path is the update suite's, U67).
 //!
 //! Where a test must let the real [`RETRY_WINDOW`] expire — the
 //! absent-daemon carrier and the degraded reap — it pays the honest
@@ -740,6 +742,145 @@ mod shim {
         }
         drop(ensure_lock);
         // The completed degraded session still ends 0, silently.
+        drop(stdin);
+        let deadline = Instant::now() + EXIT_BOUND;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the shim is waitable") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the shim exits 0 after the EOF");
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(status.code(), Some(0), "the completed session ends 0");
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .expect("the shim's stderr")
+            .read_to_string(&mut stderr)
+            .expect("read the shim's stderr");
+        assert!(
+            stderr.is_empty(),
+            "the degraded session is silent: {stderr}"
+        );
+        stop_daemon(root.path());
+    }
+
+    /// 9. A daemon killed BEFORE the degraded handshake is reaped
+    ///    (U123): the ensure lock is held so the spawned daemon blocks
+    ///    and stays alive, the retry window expires into the degraded
+    ///    failure mode, and the client has not sent `initialize` — the
+    ///    degraded serve is still awaiting it. The SIGKILL must leave
+    ///    no `<defunct>` child under the shim while the shim lives.
+    ///    Pre-fix the degraded arm awaited `serve()` before its reaper
+    ///    loop existed, so the killed daemon stayed a zombie until the
+    ///    client's handshake arrived.
+    #[test]
+    fn a_daemon_killed_before_the_degraded_handshake_is_reaped() {
+        let root = shim_root();
+        // The daemon's startup ensure blocks on this lock: the spawned
+        // child stays alive, never binds, and the shim's retry window
+        // expires into the degraded mode with the child held.
+        let ensure_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.path().join("serve.lock"))
+            .expect("the ensure lock file opens");
+        ensure_lock.lock().expect("the ensure lock is held");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
+            .arg("--root")
+            .arg(root.path())
+            .arg("--repo")
+            .arg(FIXTURE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the shim spawns");
+        let mut stdin = child.stdin.take().expect("the shim's stdin");
+        let mut stdout = BufReader::new(child.stdout.take().expect("the shim's stdout"));
+        // No handshake yet: the client stays silent while the shim's
+        // connect window runs. Wait for the spawned daemon, blocked in
+        // the ensure.
+        let deadline = Instant::now() + EXIT_BOUND;
+        let daemon = loop {
+            if let Some(&pid) = daemon_pids(root.path()).first() {
+                break pid;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the spawned daemon appears within the bound"
+            );
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(
+            daemon_pids(root.path()).len(),
+            1,
+            "one spawned daemon blocks in the ensure"
+        );
+        // Alive and blocked, not a zombie: the held lock is what keeps
+        // it in the ensure.
+        let alive = Command::new("ps")
+            .args(["-p", &daemon.to_string(), "-o", "stat="])
+            .output()
+            .expect("ps runs");
+        let alive_stat = String::from_utf8_lossy(&alive.stdout);
+        assert!(
+            !alive_stat.trim().is_empty() && !alive_stat.trim_start().starts_with('Z'),
+            "the spawned daemon is alive in the ensure; ps stat: {alive_stat}"
+        );
+        // The real window expires with the client still silent: the
+        // shim is inside the degraded serve, awaiting initialize.
+        thread::sleep(RETRY_WINDOW + Duration::from_secs(1));
+        assert!(
+            child.try_wait().expect("the shim is waitable").is_none(),
+            "the shim serves degraded while the client is silent"
+        );
+        // Kill the child before the handshake: the degraded arm must
+        // reap it while the serve future is still pending.
+        let signal = Command::new("/bin/kill")
+            .arg("-9")
+            .arg(daemon.to_string())
+            .status()
+            .expect("the signal tool runs");
+        assert!(signal.success(), "the SIGKILL is delivered");
+        // With the shim still alive and its client still silent, the
+        // killed daemon must be gone from the process table. Pre-fix it
+        // stayed `<defunct>` until the client's handshake arrived: the
+        // degraded arm awaited `serve()` before its reaper loop began.
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let output = Command::new("ps")
+                .args(["-p", &daemon.to_string(), "-o", "stat="])
+                .output()
+                .expect("ps runs");
+            if output.stdout.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the daemon ({daemon}) is reaped while the degraded shim lives \
+                 before the handshake; ps stat: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+        // The degraded serve still answers the handshake driven late,
+        // and the completed session still ends 0, silently.
+        stdin
+            .write_all(format!("{INITIALIZE}\n{INITIALIZED}\n").as_bytes())
+            .expect("the handshake is sent");
+        let mut handshake = String::new();
+        stdout
+            .read_line(&mut handshake)
+            .expect("the degraded handshake arrives");
+        assert!(
+            handshake.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"#),
+            "{handshake}"
+        );
+        drop(ensure_lock);
         drop(stdin);
         let deadline = Instant::now() + EXIT_BOUND;
         let status = loop {

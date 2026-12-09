@@ -30,10 +30,12 @@
 //! ends up at the socket, not this child in particular (U67's update
 //! cycle restarting one is found the same way) — and exited children
 //! are reaped inside the loop, on the reconnect path, while the
-//! degraded failure mode serves and at session teardown (U121,
-//! U122): a daemon killed after the connect window, during a live
-//! proxy session or the degraded serve, would otherwise hold its pid
-//! as a zombie until the shim exits.
+//! degraded failure mode serves — its initialize window included,
+//! before the client's handshake — and at session teardown (U121,
+//! U122, U123): a daemon killed after the connect window, during a
+//! live proxy session or the degraded serve before or after the
+//! handshake, would otherwise hold its pid as a zombie until the shim
+//! exits.
 //!
 //! # The failure mode (D25's no fallback, deliberately)
 //!
@@ -342,16 +344,28 @@ impl DegradedServer {
 /// The degraded session: the failure mode served over stdio until the
 /// client closes — the stdio server's own end contract (a completed
 /// handshake ends 0; a peer that closes before it ends 1). The retry
-/// window's spawned child is still held: a ticker beside the wait
-/// reaps it if it dies mid-serve, so the terminal mode never holds a
-/// zombie (U122).
+/// window's spawned child is still held: a ticker beside the serve
+/// future and the subsequent wait reaps it if it dies — the initialize
+/// window included, before the handshake arrives — so the terminal
+/// mode never holds a zombie (U122, U123).
 async fn degraded(message: String, children: &mut Vec<Child>) -> ShimOutcome {
     let server = DegradedServer::new(message);
-    match server.serve(rmcp::transport::stdio()).await {
+    let serving = server.serve(rmcp::transport::stdio());
+    tokio::pin!(serving);
+    let mut reaper = tokio::time::interval(DEGRADED_REAP_INTERVAL);
+    // The serve future's initialize window has no other reap: a child
+    // that dies before the client's handshake stays `<defunct>` until
+    // it resolves (U123).
+    let served = loop {
+        tokio::select! {
+            result = &mut serving => break result,
+            _ = reaper.tick() => reap_exited(children),
+        }
+    };
+    match served {
         Ok(service) => {
             let waiting = service.waiting();
             tokio::pin!(waiting);
-            let mut reaper = tokio::time::interval(DEGRADED_REAP_INTERVAL);
             loop {
                 tokio::select! {
                     result = &mut waiting => {
