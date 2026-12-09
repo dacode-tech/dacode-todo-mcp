@@ -1968,10 +1968,13 @@ mod progress {
     /// registered log. Those numbers belong in this run's output and
     /// the task's report, never in a source comment.
     ///
-    /// `std::time::Instant` appears in this file alone: §8 bars clocks
-    /// below the binary layer as a *determinism* rule, and a
-    /// measurement harness produces no bytes, touches no golden and
-    /// asserts no duration.
+    /// `std::time::Instant` appears in this file, in the deadline loops
+    /// of serve.rs, shim.rs, daemon.rs, update.rs and common/mod.rs's
+    /// stop window, and in todo-store's `layout/{repos,lock}.rs` window
+    /// pins — nowhere else below the binary layer. §8 bars clocks there
+    /// as a *determinism* rule, and each use is a bound or a measurement
+    /// that reaches no output: this harness produces no bytes, touches
+    /// no golden and asserts no duration.
     #[test]
     #[ignore = "a measurement, not a property; run with --ignored --nocapture"]
     fn the_render_cost_over_a_named_root() {
