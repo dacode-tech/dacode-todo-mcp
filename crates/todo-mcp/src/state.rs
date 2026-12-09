@@ -284,10 +284,11 @@ impl TodoServer {
         // the cluster files' routers — `registry.rs`'s `tool_router`,
         // `query.rs`'s `query_router`, `listing.rs`'s
         // `listing_router`, `nodes/mod.rs`'s `nodes_router` (the mutation
-        // cluster's home file, with its family modules' `docs_router`,
-        // `decisions_router`, `waves_router` and `handovers_router` —
-        // U78's split), `edges.rs`'s `edges_router`, `importer.rs`'s
-        // `import_router`, `rewards.rs`'s `rewards_router`,
+        // cluster's home file, with its family modules' `tasks_router`,
+        // `docs_router`, `decisions_router`, `waves_router` and
+        // `handovers_router` — U78's and U111's splits), `edges.rs`'s
+        // `edges_router`, `importer.rs`'s `import_router`,
+        // `rewards.rs`'s `rewards_router`,
         // `search.rs`'s `search_router` — each
         // cluster file owning its own block and no cluster editing
         // another's. Merge order is wire-invisible: the router is a
@@ -297,6 +298,7 @@ impl TodoServer {
         tool_router.merge(Self::query_router());
         tool_router.merge(Self::listing_router());
         tool_router.merge(Self::nodes_router());
+        tool_router.merge(Self::tasks_router());
         tool_router.merge(Self::docs_router());
         tool_router.merge(Self::decisions_router());
         tool_router.merge(Self::waves_router());
