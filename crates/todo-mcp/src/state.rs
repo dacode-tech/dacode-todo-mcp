@@ -283,7 +283,8 @@ impl TodoServer {
         // The router composes across impl blocks (`ToolRouter::merge`):
         // the cluster files' routers — `registry.rs`'s `tool_router`,
         // `query.rs`'s `query_router`, `listing.rs`'s
-        // `listing_router`, `nodes/mod.rs`'s `nodes_router` (the mutation
+        // `listing_router`, `listing/dump.rs`'s `dump_router` (U115's
+        // split), `nodes/mod.rs`'s `nodes_router` (the mutation
         // cluster's home file, with its family modules' `tasks_router`,
         // `docs_router`, `decisions_router`, `waves_router` and
         // `handovers_router` — U78's and U111's splits), `edges.rs`'s
@@ -297,6 +298,7 @@ impl TodoServer {
         let mut tool_router = Self::tool_router();
         tool_router.merge(Self::query_router());
         tool_router.merge(Self::listing_router());
+        tool_router.merge(Self::dump_router());
         tool_router.merge(Self::nodes_router());
         tool_router.merge(Self::tasks_router());
         tool_router.merge(Self::docs_router());
