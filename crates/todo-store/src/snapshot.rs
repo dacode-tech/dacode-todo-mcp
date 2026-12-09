@@ -11,6 +11,9 @@
 //! own**: an atomically rewritten file is never its own lock target
 //! (`lock.rs`), and the store's `event-log.jsonl.lock` already covers it.
 //!
+//! The document and its restore live here; [`reconcile`] holds the
+//! snapshot↔log cross-checks (U119's split).
+//!
 //! Reading follows t11's registry ordering: a lenient version probe
 //! **before** the strict parse, so a document written by a newer build is
 //! [`StoreError::VersionMismatch`] — a migration question (§4) — even
@@ -85,13 +88,6 @@
 //! marker — a log-header field (f14's decision), a signed-format change
 //! moving `event_log.v3.golden` — so it is documented, not built.
 //!
-//! Over the 600-line target by recorded exception (`_rust.md`, board
-//! §5/U119): the document, its restore and its log cross-checks are one
-//! format unit, and a format change reads as one diff. The split, when
-//! the document next grows, is the log cross-checks
-//! ([`SnapshotDocument::reconcile_with_log`] and its detail constants)
-//! into a sibling module.
-//!
 //! # Durability: no directory fsync (f16, closed by decision)
 //!
 //! Neither the registry's rename (t11) nor the renames here are followed
@@ -112,6 +108,8 @@
 //! `corrupt_store` recoverable by re-basing the snapshot (see
 //! [`crate::Store::compact`]'s table). Never a silent wrong graph.
 
+mod reconcile;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -119,7 +117,7 @@ use std::path::{Path, PathBuf};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use todo_domain::{
-    Counters, Decision, Doc, DomainError, Epic, Graph, Handover, Repo, RepoSlug, Task, TaskId, Wave,
+    Counters, Decision, Doc, DomainError, Epic, Graph, Handover, Repo, Task, TaskId, Wave,
 };
 
 use crate::FORMAT_VERSION;
@@ -272,74 +270,6 @@ impl SnapshotDocument {
             blocks: graph.blocks_edges().into_iter().map(Into::into).collect(),
             relates: graph.relates_pairs(),
         }
-    }
-
-    /// Cross-checks this document against the log it claims to snapshot,
-    /// and returns the validated `log_offset` as a `usize` — the byte the
-    /// log's uncovered tail starts at (§4.3's replay: the snapshot, then
-    /// the log tail after it).
-    ///
-    /// The checks run in a fixed order and each is a named
-    /// [`StoreError::CorruptStore`]:
-    ///
-    /// - **slug** — against `seed_slug`, the log's `repo_register` seed.
-    ///   Slugs only, never the whole repo node: the seed holds the repo
-    ///   *as registered* while `repo_set_path`/`repo_set_name` mutate the
-    ///   node, so a whole-node comparison false-positives on any store
-    ///   that ever moved (§7).
-    /// - **`log_offset <= log.len()`** — the covered region cannot exceed
-    ///   the log that holds it. This is also `compact`'s one named crash
-    ///   window, between the log's rename and the snapshot's re-base (the
-    ///   (3)–(4) row of [`crate::Store::compact`]'s table): the short log
-    ///   beside the covering snapshot, whose `log_offset` still points at
-    ///   the old full log's end, lands here — named rather than silently
-    ///   wrong, and recoverable because that snapshot holds the whole
-    ///   graph.
-    /// - **`log_offset >= seed_end`** — the seed builds the graph's scope
-    ///   before the document is consulted, so it is never the snapshot's
-    ///   to cover.
-    /// - **line boundary** — `log[log_offset - 1]` must be an LF, for
-    ///   every offset including the log's end, so an EOF that is not a
-    ///   committed line's end is rejected too: a torn tail must surface
-    ///   as the torn line it is, never hide behind an empty tail.
-    ///
-    /// All four report `offset: None`: they locate a disagreement
-    /// *between* two files, not a position inside one where a repair
-    /// would truncate (t9's convention — a semantic fault has no byte
-    /// position), and the numbers ride in the detail instead.
-    pub(crate) fn reconcile_with_log(
-        &self,
-        seed_slug: &RepoSlug,
-        seed_end: usize,
-        log_len: u64,
-        log: &[u8],
-    ) -> Result<usize, StoreError> {
-        if &self.repo.slug != seed_slug {
-            return Err(unpositioned(format!(
-                "{DETAIL_SLUG}{}, but the log's seed registers {seed_slug}",
-                self.repo.slug
-            )));
-        }
-        let log_offset = self.log_offset;
-        if log_offset > log_len {
-            return Err(unpositioned(format!(
-                "{DETAIL_BEYOND}: {log_offset} > {log_len} bytes"
-            )));
-        }
-        // Lossless by the check above: the offset is at most the log's
-        // own length.
-        let offset = log_offset as usize;
-        if offset < seed_end {
-            return Err(unpositioned(format!(
-                "{DETAIL_SEED}: {offset} < the seed's end at {seed_end}"
-            )));
-        }
-        if log.get(offset - 1) != Some(&LINE_FEED) {
-            return Err(unpositioned(format!(
-                "{DETAIL_BOUNDARY}: no line ends at {offset}"
-            )));
-        }
-        Ok(offset)
     }
 
     /// Restores the graph this document describes (§4.3's recovery
@@ -579,14 +509,6 @@ fn unpositioned(detail: impl Into<String>) -> StoreError {
 
 /// The fixed detail prefix of a domain-rejected restore.
 const DETAIL_CONTRADICTED: &str = "the snapshot contradicts itself";
-
-/// The snapshot↔log cross-check details, pinned by
-/// `tests/snapshot/corrupt.rs`: deterministic, informative, and never
-/// carrying a host path — a slug is an id, not a path (§7).
-const DETAIL_SLUG: &str = "the snapshot holds repo ";
-const DETAIL_BEYOND: &str = "the snapshot's log_offset is beyond the log's end";
-const DETAIL_SEED: &str = "the snapshot's log_offset does not cover the log's seed";
-const DETAIL_BOUNDARY: &str = "the snapshot's log_offset does not land on a line boundary";
 
 /// The fault contexts, pinned by tests: deterministic, and never
 /// carrying a host path.

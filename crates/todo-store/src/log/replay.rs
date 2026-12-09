@@ -86,7 +86,7 @@ pub(crate) fn replay(path: &Path, bytes: &[u8]) -> Result<(Graph, u32), StoreErr
 }
 
 /// §4.3's replay over a snapshot: the document reconciles itself against
-/// the log (slug and the three offset checks, all in `snapshot.rs`), is
+/// the log (slug and the three offset checks, all in `snapshot/reconcile.rs`), is
 /// restored to a graph, and only the uncovered tail is applied. The
 /// covered region `[seed_end, log_offset)` is skipped without being
 /// parsed: the snapshot *is* its record, and what a compaction dropped
