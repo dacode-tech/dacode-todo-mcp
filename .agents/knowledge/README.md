@@ -41,7 +41,7 @@ Agents update this knowledge base as part of the post-commit workflow.
 | Build/verification procedures | `.agents/knowledge/workflows/` | How to regenerate a golden file and review its diff |
 | Traps, gotchas, workarounds | `.agents/pitfalls-live.md` | A clippy lint that fires only on macOS; a client quirk in the handshake |
 | What I am doing now, and how I will know it worked | the store — this repo's nodes under the durable root | Session tracking via the wired `todo-mcp_*` tools. Convention in `workflows/task-tracking.md` |
-| What the project has done, and what blocks it | the store + the live epic's handover (`docs/implementation/handover/`) | The tracker of record since the 2026-11-05 cutover; the pre-cutover markdown board is not part of the public tree |
+| What the project has done, and what blocks it | the store — including its handover recordings (`handover_show`) | The tracker of record since the 2026-11-05 cutover; the `docs/implementation/handover/` files are frozen history; the pre-cutover markdown board is not part of the public tree |
 | Recurring confirmed lessons | `.agents/pitfalls.md` | Promoted from `pitfalls-live.md` at milestone gates |
 
 ### Article format

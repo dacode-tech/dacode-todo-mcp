@@ -13,10 +13,10 @@ skipped:
 1. **What is the next thing to do, and is anything blocking it?**
 2. **What must be true before that work counts as delivered?**
 
-It exists because the project state is spread across a store, a
-handover file, a decision record and a spec, and a cold session should
-not have to rediscover how they relate — or quietly finish work
-without updating any of them.
+It exists because the project state is spread across the store (its
+handover recordings included), a decision record and a spec, and a cold
+session should not have to rediscover how they relate — or quietly
+finish work without updating any of them.
 
 It is a **read-and-report** skill first. Do not start implementing until
 step 5 has produced an agreed next step.
@@ -73,13 +73,15 @@ tools/check-links.py --quiet
 
 ### 2. Read the live epic's handover
 
-`docs/implementation/handover/E<n>.md` — one file per epic, keyed by
-the epic's number. Sessions are epic-scoped (the work-stream rule), so
-the file a cold session reads first is its own epic's; the most
-recently modified file is the live arc's. It carries the handover
-shape — workspace, landed, next step, blocked on the user, unverified —
-and is usually a more honest account of where things stand than any
-roll-up.
+`handover_show` with the live epic's id — the store's latest recording
+for that scope. Sessions are epic-scoped (the work-stream rule), so the
+recording a cold session reads first is its own epic's; `handover_list`
+shows every scope. It carries the handover shape — workspace, landed,
+next step, blocked on the user, unverified — and is usually a more
+honest account of where things stand than any roll-up. The
+`docs/implementation/handover/E<n>.md` files are frozen history,
+migrated once into the store (H1–H11, 2026-12-09); never read them as
+current state.
 
 ### 3. Check the working tree
 
@@ -160,12 +162,13 @@ Before reporting any unit of work as done, in this order:
    nothing delivered against is either work still owed or a record
    gone stale — say which, and never report success over an
    undispositioned node.
-3. **The epic's handover moved.** `docs/implementation/handover/
-   E<n>.md` gains this session's entry in the handover shape. New
-   findings and debt become store nodes (`task_add` with
-   `kind: finding` / `kind: debt`), not prose — the handover is state,
-   not a ledger. Reasoning does not go there either: it goes in
-   `decisions.md` or the spec.
+3. **The epic's handover moved.** The store's latest recording for the
+   epic (or wave) is this session's state in the handover shape, written
+   with `handover_add`; the files under `docs/implementation/handover/`
+   are frozen history. New findings and debt become store nodes
+   (`task_add` with `kind: finding` / `kind: debt`), not prose — the
+   handover is state, not a ledger. Reasoning does not go there either:
+   it goes in `decisions.md` or the spec.
 4. **If a decision was signed off:** strike its row in `decisions.md`'s
    sign-off summary, set its `Status`, record the outcome in its detail
    entry — and **execute its `On sign-off:` line**, which is a literal
@@ -189,18 +192,20 @@ Before reporting any unit of work as done, in this order:
    commits carry both role `Reviewed-by:` trailers (only after a real
    dual review), report the hash.
 9. **Hand over** — write the next session's starting point, in the shape
-   below, both in chat and appended to the epic's handover file. This
-   is the last step, not an optional courtesy.
+   below, both in chat and into the store with `handover_add`. This is
+   the last step, not an optional courtesy.
 
 If a step could not be run, report it as `skipped` and say why. Never
 imply a check passed that you did not run.
 
 ## Handover — the last thing a session produces
 
-Every session ends with a handover, in chat *and* appended to the epic's
-handover file. The two are the same content; the chat copy is for the
-user, the file copy is for whoever opens this repository next —
-possibly on another machine, certainly without this context window.
+Every session ends with a handover, in chat *and* recorded in the store
+with `handover_add` against the epic (or wave) scope. The two are the
+same content; the chat copy is for the user, the store copy is for
+whoever opens this repository next — possibly on another machine,
+certainly without this context window. The migrated `E<n>.md` files
+under `docs/implementation/handover/` are history, not a place to write.
 
 It is not a summary of what you did. The store and the commit log
 already record that. It is **the state a cold session needs before it
@@ -277,10 +282,11 @@ Three rules that make it worth reading:
 | Survives | everything (the durable root) | everything (git) |
 | Answers | "what is open, what is verified, what is next" | "what was decided, and why" |
 
-The handover file is the narrative surface — state, not reasoning.
-An instruction to "record it" is ambiguous between the store and the
-decision record: if context does not settle it, **ask** — recording in
-the wrong home silently loses work.
+The store's handover recording is the narrative surface — state, not
+reasoning; the `E<n>.md` files are frozen history. An instruction to
+"record it" is ambiguous between the store and the decision record: if
+context does not settle it, **ask** — recording in the wrong home
+silently loses work.
 
 ## Where things live
 
@@ -288,7 +294,7 @@ the wrong home silently loses work.
 |---|---|
 | The spec (model, storage, surface) | `docs/todo-mcp-design.md` |
 | The tracker of record (this repo's nodes) | the store — `todo-mcp --root ~/.local/share/dacode-todo progress --json`, or the wired `todo-mcp_*` tools |
-| The live epic's handover | `docs/implementation/handover/E<n>.md` |
+| The live epic's handover | the store — `handover_show` (frozen history: `docs/implementation/handover/E<n>.md`) |
 | Open decisions + recommendations | `docs/implementation/decisions.md` |
 | Domain knowledge | `.agents/skills/dacode-todo-mcp/SKILL.md` |
 | Coding conventions | `.agents/roles/_rust.md` |

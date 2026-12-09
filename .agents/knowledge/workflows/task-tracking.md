@@ -15,15 +15,21 @@ stays denied for the orchestrator (U16b) — the MCP server is that
 role's wired todo surface; the live view is the messages plus the
 store.
 
-| | the store | the handover file | `decisions.md` + the spec |
-|---|---|---|---|
-| Lives at | the durable root, per-repo | `docs/implementation/handover/E<n>.md` | this repo, committed |
-| Scope | arcs, work units, findings, debt | the epic's session state | signed decisions, the normative design |
-| Updated by | `task_add` / `task_update` | every session working that epic | the decision's work order |
-| Answers | "what is open, what is verified, what is next" | "where did this epic stand" | "what was decided, and why" |
+| | the store | `decisions.md` + the spec |
+|---|---|---|
+| Lives at | the durable root, per-repo | this repo, committed |
+| Scope | arcs, work units, findings, debt — and the epic's handover recordings | signed decisions, the normative design |
+| Updated by | `task_add` / `task_update` / `handover_add` | the decision's work order |
+| Answers | "what is open, what is verified, what is next" — and "where did this epic stand" | "what was decided, and why" |
+
+The handover recording is the narrative surface (D33): `handover_add`
+against the epic or wave scope, the latest per scope is current. The
+pre-D33 `docs/implementation/handover/E<n>.md` files were migrated once
+(H1–H11, 2026-12-09) and are frozen history — never write to them.
 
 Reasoning never goes in the store or the handover — it goes in
-`decisions.md` or the spec. The store and the handover are state.
+`decisions.md` or the spec. The store, its handover recordings
+included, is state.
 
 ## The node mapping
 
@@ -105,7 +111,7 @@ user asks something
   → work happens; findings and debt recorded as they appear
   → task_update → closed with evidence (the domain enforces it)
   → the sweep: status_summary + next_task read against the deliveries
-  → the epic's handover gains the session entry
+  → handover_add records the session entry against the epic's scope
   → a hard-won fact goes into the spec's numbered sections
   → a signed decision executes its On sign-off: order
   → commit
@@ -139,4 +145,4 @@ step. `/todo-close` runs the exit gate over all of it.
 - `.agents/skills/todo-next-imp/SKILL.md` — the procedure and the exit gate
 - `.agents/roles/orchestrator.md` — when to open a node, how to size work
 - `docs/implementation/decisions.md` — the decision record
-- `README.md` — the cutover playbook (the per-epic HANDOVER convention)
+- `README.md` — the cutover playbook (the per-epic handover convention: `handover_add`)

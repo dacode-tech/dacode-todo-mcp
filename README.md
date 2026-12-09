@@ -280,35 +280,35 @@ switch, the playbook:
    global mcp entry, so no project entry (it would shadow the global
    one).
 5. **Rewrite the instructions** — AGENTS.md's tracking sections, the
-   agent prompts, the knowledge files: the cold start becomes the
-   epic's handover file → `decision_list` / `next_task` /
+   agent prompts, the knowledge files: the cold start becomes
+   `handover_show` → `decision_list` / `next_task` /
    `status_summary`; the exit gate becomes the store moving with
    evidence. Retire the board-reading commands and skill with the
    board.
-6. **Write the per-epic HANDOVER files** —
-   `docs/implementation/handover/E<n>.md`, one per epic, keyed by the
-   epic's number: sessions are epic-scoped (the work-stream rule), so
-   the handover a cold session reads first is its own epic's. The
-   per-epic file carries the work-stream state in the handover shape
-   (workspace, landed, next step, blocked on the user, unverified),
-   rewritten at the end of every session working that epic. A
-   repo-level `HANDOVER.md`, where one exists, reduces to the stable
-   onboarding — the wiring, the tool surface, the id vocabulary — and
-   points at the per-epic files; a repo adopting fresh writes the
-   per-epic files directly, and a repo with an existing repo-wide
-   HANDOVER retrofits it — the epic-scoped state carves out into the
-   per-epic files. Pure
-   playbook convention: the store never cites them (no doc nodes, no
-   `references`) — the convention is carried by the base instructions
-   and the repo's AGENTS.md. The id vocabulary lives in the onboarding
+6. **Record per-epic handovers in the store** — `handover_add` against
+   the epic's scope, one recording per session: sessions are
+   epic-scoped (the work-stream rule), so the recording a cold session
+   reads first is its own epic's (`handover_show`; `handover_list`
+   shows every scope). The recording carries the work-stream state in
+   the handover shape (workspace, landed, next step, blocked on the
+   user, unverified), written at the end of every session working that
+   epic. A repo that predates D33's handover nodes may carry per-epic
+   `docs/implementation/handover/E<n>.md` files: migrate the latest
+   entry per file once and freeze them — this repo did (H1–H11,
+   2026-12-09) — after which the files are history and the store is the
+   handover source. A repo-level `HANDOVER.md`, where one exists,
+   reduces to the stable onboarding — the wiring, the tool surface, the
+   id vocabulary. The frozen files are not doc nodes and are not cited:
+   the convention is carried by the base instructions and the repo's
+   AGENTS.md. The id vocabulary lives in the onboarding
    layer: the store's task ids are the server's own numbering (a
    gapped board register cannot be reproduced), pre-cutover nodes
    carry `board:<id>` in `references`, and new work takes the next
    server id.
 7. **Smoke** — a real opencode session in that repo driving the cold
-   start end to end: HANDOVER read, the server queried, the quick
-   gates run, `next_task` answering the current work, every
-   `todo-mcp_*` call allowed by the role override.
+   start end to end: the latest handover recording read, the server
+   queried, the quick gates run, `next_task` answering the current
+   work, every `todo-mcp_*` call allowed by the role override.
 
 Two traps worth writing into the adopted repo's HANDOVER, both
 measured: the harness mangles enum-typed MCP tool params (`status`,
@@ -364,9 +364,9 @@ tracked repos with their checkout paths.
   normative throughout: the domain model, the storage format, the tool
   surface, the determinism discipline.
 - [docs/implementation/handover/](docs/implementation/handover/) — the
-  live epic's handover: where this repo's work stands (the store is the
-  tracker of record; the pre-cutover markdown board is not part of
-  the public tree).
+  frozen per-epic handover history (migrated into the store's H nodes;
+  `handover_show` answers the live state). The store is the tracker of
+  record; the pre-cutover markdown board is not part of the public tree.
 - [docs/implementation/decisions.md](docs/implementation/decisions.md)
   — the sign-off record for every design decision.
 - [AGENTS.md](AGENTS.md) — repository-wide instructions for agents

@@ -554,10 +554,12 @@ which is what `tasks.py check`'s node-level flags used to catch after
 the fact.
 
 **The epic's handover is the narrative record.**
-`docs/implementation/handover/E<n>.md`, one file per epic, rewritten at
-the end of every session working that epic — the handover shape
-(workspace, landed, next step, blocked on the user, unverified).
-State, not reasoning: reasoning goes in `decisions.md` or the spec.
+The store's latest handover recording for the epic — `handover_add` at
+the end of every session working that epic, the handover shape
+(workspace, landed, next step, blocked on the user, unverified); the
+migrated `docs/implementation/handover/E<n>.md` files are frozen
+history. State, not reasoning: reasoning goes in `decisions.md` or the
+spec.
 
 **The sweep is the gate.** At session end: `status_summary` +
 `next_task` over the repo, read against what this session actually

@@ -35,10 +35,11 @@ $ARGUMENTS
    touched is dispositioned: closed with evidence, blocked with a
    note, or left open with its consumer named. Never report success
    over an undispositioned node.
-3. **The epic's handover moved.** `docs/implementation/handover/
-   E<n>.md` gains this session's entry in the handover shape. New
-   findings and debt became store nodes (`kind: finding` / `kind:
-   debt`), not prose.
+3. **The epic's handover moved.** The store's latest recording for the
+   epic (or wave) is this session's state in the handover shape, written
+   with `handover_add`; the files under `docs/implementation/handover/`
+   are frozen history. New findings and debt became store nodes
+   (`kind: finding` / `kind: debt`), not prose.
 4. **A signed-off decision executed its `On sign-off:` line.** Strike the
    row in `decisions.md`, set its `Status`, record the outcome in the
    detail entry, and do the work order — most of which say "delete §12
@@ -70,8 +71,8 @@ $ARGUMENTS
 9. **A handover exists**, in the skill's shape — workspace state, what
    landed, the one next step and why it beats the alternative, what is
    blocked on the user, and what is asserted but unverified. It goes in
-   chat *and* appended to the epic's handover file, so a cold session
-   on another machine starts where this one stopped.
+   chat *and* into the store via `handover_add`, so a cold session on
+   another machine starts where this one stopped.
 
 ## Output
 

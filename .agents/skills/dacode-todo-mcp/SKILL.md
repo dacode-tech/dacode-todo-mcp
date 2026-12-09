@@ -144,7 +144,7 @@ harness self-checks carry the weight alone.
 |---|---|
 | The spec (model, storage, surface, roadmap) | `docs/todo-mcp-design.md` |
 | The tracker of record (this repo's nodes) | the store — `todo-mcp --root ~/.local/share/dacode-todo progress --json`, or the wired `todo-mcp_*` tools |
-| The live epic's handover | `docs/implementation/handover/E<n>.md` |
+| The live epic's handover | the store — `handover_show` (frozen history: `docs/implementation/handover/E<n>.md`) |
 | Decision record + dossiers | `docs/implementation/decisions.md` |
 | Rust conventions, architecture rules | `.agents/roles/_rust.md` |
 | Search policy | `.agents/roles/_search.md` |

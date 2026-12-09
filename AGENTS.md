@@ -27,11 +27,13 @@ of record on 2026-11-05 (g21's flip, the user's 2026-11-02 sign).**
 The store under `~/.local/share/dacode-todo/` holds this repo's
 nodes; the pre-cutover markdown board is not part of the public tree;
 session tracking runs through the wired `todo-mcp_*` tools, and the
-live epic's handover lives under `docs/implementation/handover/`.
+live epic's handover is the store's latest H node (`handover_show`;
+the migrated `docs/implementation/handover/E<n>.md` files are frozen
+history).
 The live epic is E19, tracker v2 — session-state integrity and tracker
 ergonomics (the user's 2026-12-08 six-item report; D31–D34 signed):
 status aliases and auto-unblocking, waves, handovers and search
-(`docs/implementation/handover/E19.md`). E18, public-tree hygiene and
+(the store: `handover_show` for E19). E18, public-tree hygiene and
 the history restart (D30, signed 2026-11-08), is closed: the tree
 carries no vendor or internal-project detail, and the history restarts
 as one root commit whose first release is v0.1.2.
@@ -69,9 +71,9 @@ decision.
 | `/todo-close` | Runs the exit gate over the current unit of work and reports what is still missing before it counts as delivered |
 
 Both are generated from `.agents/commands/*.md` by `tools/agents-sync.py`
-and inject the live state (the store, the live epic's handover,
-workspace and harness status) into the prompt, so neither costs a round
-of exploration.
+and inject the live state (the store's progress document, the workspace
+and harness status) into the prompt; the handover is read from the
+store with `handover_show`, so neither costs a round of exploration.
 
 ## Quick Reference
 
@@ -150,7 +152,7 @@ by user decision.
 │   ├── implementation/
 │   │   ├── README.md               # plan index: which file holds Truth / Reasoning / State
 │   │   ├── decisions.md            # sign-off record for §12
-│   │   └── handover/               # the per-epic HANDOVER files (E<n>.md)
+│   │   └── handover/               # frozen history: the migrated per-epic files (E<n>.md; the store's H nodes are the source)
 │   └── release-notes/              # v<version>.md, the release body
 ├── tools/                          # agents-sync, agents-index, check-links, brew-formula.sh
 ├── crates/                         # the Cargo workspace — created at M0, not before
@@ -200,7 +202,7 @@ escalate a layer, not rephrase. Full policy: `.agents/roles/_search.md`.
 
 - Read the spec section a change implements before writing it.
 - Report `skipped` for any check you did not run.
-- Move the store and the epic's handover in the same change that
+- Record the epic's handover (`handover_add`) in the same change that
   delivers.
 - Put a fact you established the hard way into the spec's numbered
   sections, not only into a commit message.
@@ -255,8 +257,9 @@ One convention, one repo:
 
 ### Starting a session
 
-Run `/todo-next-imp`. It reads the store (the tracker of record), the
-live epic's handover and the decision record, runs the harness checks,
+Run `/todo-next-imp`. It reads the store (the tracker of record,
+including the latest handover recording) and the decision record, runs
+the harness checks,
 reports what is blocked on what, and proposes one next step — then
 stops for agreement. It prefers **unfinished** work to new work, because
 a half-done unit is the most expensive thing in the repository.
@@ -265,8 +268,9 @@ a half-done unit is the most expensive thing in the repository.
 
 Run `/todo-close`. Work is not delivered until the store nodes are
 closed with real evidence, the sweep has run (`status_summary` +
-`next_task` read against what the session delivered), the epic's
-handover has moved, any hard-won fact has landed in the spec, and the
+`next_task` read against what the session delivered), the store's
+latest handover recording has moved, any hard-won fact has landed in
+the spec, and the
 gates have run or been reported `skipped` with a reason.
 
 ### Implementing a piece of the server
@@ -304,7 +308,7 @@ session**; a fix does not take effect mid-session.
 |---|---|
 | Scope, domain model, storage, tool surface, §12, roadmap | `docs/todo-mcp-design.md` |
 | What is open, what is verified, what is next | the store — `todo-mcp --root ~/.local/share/dacode-todo progress --json`, or the wired `todo-mcp_*` tools |
-| The live epic's handover | `docs/implementation/handover/E<n>.md` |
+| The live epic's handover | the store — `handover_show` (frozen history: `docs/implementation/handover/E<n>.md`) |
 | Sign-off record for open decisions | `docs/implementation/decisions.md` |
 | Total progress: graph, totals, open items | `todo-mcp progress` → `.agents/cache/progress.{html,json}` |
 | Roles, models, commands, gates, prohibitions | `.agents/config/agent-rules.yaml` |

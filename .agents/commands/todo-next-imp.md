@@ -8,9 +8,12 @@ state is already injected below, so do not re-run these commands.
 
 !`todo-mcp --root ~/.local/share/dacode-todo progress --json 2>&1 | head -c 6000`
 
-## Handover (the live epic's, most recent first)
+## Handover (the live epic's — in the store)
 
-!`ls -t docs/implementation/handover/*.md 2>/dev/null | head -5; echo '--- the live epic handover (most recent) ---'; F=$(ls -t docs/implementation/handover/*.md 2>/dev/null | head -1); if [ -n "$F" ]; then head -120 "$F"; else echo '<no handover files — docs/implementation/handover/ is empty>'; fi`
+The handover source is the store. Call `handover_show` with the live
+epic's id for its latest recording (`handover_list` shows every scope).
+The `docs/implementation/handover/E<n>.md` files are frozen history,
+migrated once (H1–H11, 2026-12-09); do not read them as current state.
 
 ## Workspace and harness state
 

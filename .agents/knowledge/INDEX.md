@@ -28,6 +28,6 @@
 
 <!-- hashes drive --check -->
 ```
-13905b70  948e8fb       317L  AGENTS.md
-f8032fa7  6336beb       379L  README.md
+1dde39d9  948e8fb       321L  AGENTS.md
+3d5f683d  6336beb       379L  README.md
 ```
