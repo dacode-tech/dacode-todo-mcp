@@ -10,7 +10,7 @@
 # ─── Template Versioning ───────────────────────────────────────────────
 version:
   template: "0.1"          # Inherited from the dacode agent-rules layout
-  custom: 18               # Local adjustment counter
+  custom: 19               # Local adjustment counter
 
 # ─── Project Identity ──────────────────────────────────────────────────
 project:
@@ -97,13 +97,13 @@ limits:
 #
 # Adapters are GENERATED. Do not hand-edit them; edit here and re-sync.
 #
-# All models route through the `alibaba-token-plan-cn` provider, a local
+# All models route through the `alibaba-personal-plan` provider, a local
 # OpenAI-compatible proxy (baseURL set in ~/.config/opencode/opencode.jsonc,
-# http://127.0.0.1:8196/v1). `opencode_passthrough.provider` pins
-# deepseek-v4.1-flash-1017's limits so every role resolves even if the
-# models.dev catalog entry drifts. If the proxy ever rejects
-# `reasoning_effort`, drop the `reasoning:` keys on the roles below and
-# re-sync — that is the only place they are emitted.
+# http://127.0.0.1:8198/v1). The provider block itself (baseURL, key,
+# image capability) lives in the global config; `opencode_passthrough.provider`
+# pins deepseek-v4.1-flash-1017's limits so every role resolves. If the proxy
+# ever rejects `reasoning_effort`, drop the `reasoning:` keys on the roles
+# below and re-sync — that is the only place they are emitted.
 
 harness:
   # Bare model IDs, harness-agnostic. Re-point every role by editing these.
@@ -129,17 +129,17 @@ harness:
   # (opencode 1.18.32, same proxy). An unevidenced value must not be added — the
   # first spawn that contradicts a row is a bug in this table.
   reasoning_values:
-    deepseek-v4.1-flash-1017: [low, high, max]
-                                       # the model's `reasoning_options`, as
-                                       # measured in the sibling repos:
-                                       # `medium` is REJECTED at spawn with
-                                       # `invalid_parameter_error:
-                                       # 'reasoning_effort' must be one of:
-                                       # 'low', 'high', 'max'`.
+    deepseek-v4.1-flash-1017: [low, medium, high, max]
+                                       # proxy probe 2026-10-22 (chat/completions
+                                       # reasoning_effort, same local proxy): all
+                                       # four accepted; the probe's controls
+                                       # reproduced the measured negatives (medium
+                                       # 400, max 200), so the probe shape matches
+                                       # the spawn-time validation.
 
   targets:
     opencode:
-      provider: "alibaba-token-plan-cn"
+      provider: "alibaba-personal-plan"
       rename: {}
 
   # Every role — orchestrator, implementer, both reviewers, explore — runs
@@ -152,7 +152,8 @@ harness:
   # .opencode/opencode.json. For settings that are not role-derived.
   #
   # `provider` pins deepseek-v4.1-flash-1017's limits so every role
-  # resolves regardless of catalog drift. `agent.build`/`agent.plan`
+  # resolves; it merges into the global `alibaba-personal-plan` provider
+  # entry (baseURL and key stay in ~/.config/opencode/). `agent.build`/`agent.plan`
   # are opencode's
   # DEFAULTS — what a plain `opencode` session gets; they receive the
   # MCP permissions but deliberately NOT the _rust conventions layer.
@@ -164,7 +165,7 @@ harness:
   # construction.
   opencode_passthrough:
     provider:
-      alibaba-token-plan-cn:
+      alibaba-personal-plan:
         models:
           deepseek-v4.1-flash-1017:
             name: "DeepSeek V4.1 Flash 1017"

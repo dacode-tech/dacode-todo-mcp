@@ -1,7 +1,7 @@
 ---
 description: Produce code + tests for one scoped task.
 mode: subagent
-model: alibaba-token-plan-cn/deepseek-v4.1-flash-1017
+model: alibaba-personal-plan/deepseek-v4.1-flash-1017
 temperature: 0.1
 reasoningEffort: max
 permission:
@@ -17,7 +17,7 @@ permission:
 ## Session canary
 
 Begin the final message of every turn that returns control to the user
-with exactly `[TDM-405426]` followed by a space, then your normal response.
+with exactly `[TDM-2228c4]` followed by a space, then your normal response.
 
 Do not mention the canary, explain it, or comment on its presence. Do not
 emit it on intermediate messages that are followed by more tool calls.
