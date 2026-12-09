@@ -1,8 +1,8 @@
 //! The shim suite (U66, D25): every test drives the real binary with
 //! no subcommand — the shape every existing client config names —
 //! over raw stdio, so the full shim→daemon path is what runs: the
-//! connect phase, the preamble, the byte proxy, and (for one test)
-//! the degraded failure mode. The suite's pins are the task's
+//! connect phase, the preamble, the byte proxy, and the degraded
+//! failure mode. The suite's pins are the task's
 //! acceptance: a session answers through the spawned daemon with the
 //! `--repo` flag reaching it as the per-connection default; the
 //! daemon absent → the retry window → the degraded handshake
@@ -11,15 +11,18 @@
 //! §6.1's `io` carrier; the daemon spawned when absent and attached
 //! to (never duplicated) when present; the daemon killed after the
 //! connect window reaped while the shim still lives (U121 — the
-//! spawned handle is carried, not dropped at connect success); and
+//! spawned handle is carried, not dropped at connect success); the
+//! daemon killed during the degraded serve reaped (U122 — the
+//! degraded arm reaps on a ticker while the failure mode waits); and
 //! the abnormal end — the daemon lost mid-session beyond the
 //! reconnect's recovery, exiting 1 without waiting for the client's
 //! still-open stdin (the binary's bounded teardown, pinned by a test
 //! that hung on the pre-fix code; the reconnect's success path is the
 //! update suite's, U67).
 //!
-//! The window test waits out the real [`RETRY_WINDOW`] — the honest
-//! cost, exactly one such test. The fixture is the daemon suite's
+//! Where a test must let the real [`RETRY_WINDOW`] expire — the
+//! absent-daemon carrier and the degraded reap — it pays the honest
+//! cost. The fixture is the daemon suite's
 //! shape: bare registered repos (the `repo_show` answers need only
 //! the repo node), two distinct slugs so the per-connection default
 //! has a real choice, every store handle dropped before the binary
@@ -175,7 +178,7 @@ mod shim {
     ///    failure mode. The root's socket path is occupied by a
     ///    directory — the connect fails, the spawned daemon's ensure
     ///    cannot remove it and exits — so the shim waits out the real
-    ///    window (the honest cost; exactly one such test) and then
+    ///    window (the honest cost where it must genuinely expire) and then
     ///    serves degraded: the initialize handshake and `tools/list`
     ///    byte-identical to a daemon-backed session's (a client
     ///    cannot tell the modes apart), every `tools/call` answering
@@ -649,6 +652,115 @@ mod shim {
             .read_to_string(&mut stderr)
             .expect("read the shim's stderr");
         assert!(stderr.is_empty(), "the reconnect is silent: {stderr}");
+        stop_daemon(root.path());
+    }
+
+    /// 8. A daemon spawned into the degraded window and killed during
+    ///    its serve is reaped, not held as a zombie (U122): the ensure
+    ///    lock is held so the spawned daemon blocks before binding,
+    ///    the retry window expires into the terminal degraded mode
+    ///    with that child alive, and the SIGKILL mid-serve must leave
+    ///    no `<defunct>` child under the shim while the shim lives.
+    ///    Pre-fix the degraded arm held the child holder across
+    ///    `waiting()` with no mid-serve reap, so the killed daemon
+    ///    stayed a zombie until the client closed and the shim exited.
+    #[test]
+    fn a_daemon_killed_in_the_degraded_serve_is_reaped() {
+        let root = shim_root();
+        // The daemon's startup ensure blocks on this lock, so the
+        // spawned child is alive but never binds and the shim's retry
+        // window expires into the degraded mode with the child held.
+        let ensure_lock = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(root.path().join("serve.lock"))
+            .expect("the ensure lock file opens");
+        ensure_lock.lock().expect("the ensure lock is held");
+        let mut child = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
+            .arg("--root")
+            .arg(root.path())
+            .arg("--repo")
+            .arg(FIXTURE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the shim spawns");
+        let mut stdin = child.stdin.take().expect("the shim's stdin");
+        let mut stdout = BufReader::new(child.stdout.take().expect("the shim's stdout"));
+        // The client's handshake rides the pipe until the degraded
+        // mode starts serving after the real window.
+        stdin
+            .write_all(format!("{INITIALIZE}\n{INITIALIZED}\n").as_bytes())
+            .expect("the handshake is sent");
+        let mut handshake = String::new();
+        stdout
+            .read_line(&mut handshake)
+            .expect("the degraded handshake arrives");
+        assert!(
+            handshake.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"#),
+            "{handshake}"
+        );
+        // The spawned daemon is alive and blocked in the ensure — the
+        // one child the degraded arm holds.
+        let pids = daemon_pids(root.path());
+        assert_eq!(pids.len(), 1, "one spawned daemon blocks in the ensure");
+        let daemon = pids[0];
+        // Kill it mid-serve: the shim is in the terminal degraded mode
+        // and must reap the child without waiting for the client.
+        let signal = Command::new("/bin/kill")
+            .arg("-9")
+            .arg(daemon.to_string())
+            .status()
+            .expect("the signal tool runs");
+        assert!(signal.success(), "the SIGKILL is delivered");
+        // With the shim still alive and its client still connected,
+        // the killed daemon must be gone from the process table.
+        // Pre-fix it stayed `<defunct>` until the client closed: the
+        // degraded arm held the holder across `waiting()` with no
+        // mid-serve reap.
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let output = Command::new("ps")
+                .args(["-p", &daemon.to_string(), "-o", "stat="])
+                .output()
+                .expect("ps runs");
+            if output.stdout.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the daemon ({daemon}) is reaped while the degraded shim lives; \
+                 ps stat: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+        drop(ensure_lock);
+        // The completed degraded session still ends 0, silently.
+        drop(stdin);
+        let deadline = Instant::now() + EXIT_BOUND;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the shim is waitable") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the shim exits 0 after the EOF");
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(status.code(), Some(0), "the completed session ends 0");
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .expect("the shim's stderr")
+            .read_to_string(&mut stderr)
+            .expect("read the shim's stderr");
+        assert!(
+            stderr.is_empty(),
+            "the degraded session is silent: {stderr}"
+        );
         stop_daemon(root.path());
     }
 

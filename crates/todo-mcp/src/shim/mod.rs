@@ -29,10 +29,11 @@
 //! shim's whole life — the window's retries are for whatever daemon
 //! ends up at the socket, not this child in particular (U67's update
 //! cycle restarting one is found the same way) — and exited children
-//! are reaped inside the loop, on the reconnect path and at session
-//! teardown (U121): a daemon killed after the connect window, during
-//! a live proxy session, would otherwise hold its pid as a zombie
-//! until the shim exits.
+//! are reaped inside the loop, on the reconnect path, while the
+//! degraded failure mode serves and at session teardown (U121,
+//! U122): a daemon killed after the connect window, during a live
+//! proxy session or the degraded serve, would otherwise hold its pid
+//! as a zombie until the shim exits.
 //!
 //! # The failure mode (D25's no fallback, deliberately)
 //!
@@ -118,6 +119,13 @@ pub const RETRY_WINDOW: Duration = Duration::from_secs(5);
 /// daemon binds within milliseconds of exec).
 const RETRY_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The degraded serve's reap cadence (U122): after the retry window
+/// expires the failure mode may stay open a long time, and the child
+/// it spawned is still the shim's to reap — a daemon that dies while
+/// the degraded server waits must not hold its pid as a zombie until
+/// the client closes.
+const DEGRADED_REAP_INTERVAL: Duration = Duration::from_millis(100);
+
 /// One shim run's outcome, the binary's exit-code mapping (the
 /// `DaemonOutcome` precedent: the lib owns the logic, the binary
 /// owns the exit).
@@ -152,7 +160,7 @@ pub async fn run(root: &DataRoot, repo: Option<RepoSlug>, cwd: Option<PathBuf>) 
         ConnectPhase::Connected(stream) => {
             proxy(root, repo.as_ref(), cwd.as_deref(), stream, &mut children).await
         }
-        ConnectPhase::Unavailable(message) => degraded(message).await,
+        ConnectPhase::Unavailable(message) => degraded(message, &mut children).await,
     };
     // A daemon may have exited just as the session ended: reap it
     // before the shim itself exits (U121).
@@ -333,17 +341,32 @@ impl DegradedServer {
 
 /// The degraded session: the failure mode served over stdio until the
 /// client closes — the stdio server's own end contract (a completed
-/// handshake ends 0; a peer that closes before it ends 1).
-async fn degraded(message: String) -> ShimOutcome {
+/// handshake ends 0; a peer that closes before it ends 1). The retry
+/// window's spawned child is still held: a ticker beside the wait
+/// reaps it if it dies mid-serve, so the terminal mode never holds a
+/// zombie (U122).
+async fn degraded(message: String, children: &mut Vec<Child>) -> ShimOutcome {
     let server = DegradedServer::new(message);
     match server.serve(rmcp::transport::stdio()).await {
-        Ok(service) => match service.waiting().await {
-            Ok(_) => ShimOutcome::Completed,
-            Err(error) => {
-                eprintln!("todo-mcp: the degraded session quit: {error}");
-                ShimOutcome::Incomplete
+        Ok(service) => {
+            let waiting = service.waiting();
+            tokio::pin!(waiting);
+            let mut reaper = tokio::time::interval(DEGRADED_REAP_INTERVAL);
+            loop {
+                tokio::select! {
+                    result = &mut waiting => {
+                        return match result {
+                            Ok(_) => ShimOutcome::Completed,
+                            Err(error) => {
+                                eprintln!("todo-mcp: the degraded session quit: {error}");
+                                ShimOutcome::Incomplete
+                            }
+                        };
+                    }
+                    _ = reaper.tick() => reap_exited(children),
+                }
             }
-        },
+        }
         Err(error) => {
             eprintln!("todo-mcp: {error}");
             ShimOutcome::Incomplete
