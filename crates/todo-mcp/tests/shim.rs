@@ -16,7 +16,9 @@
 //! degraded arm reaps on a ticker while the failure mode waits); the
 //! daemon killed inside the degraded mode's initialize window reaped
 //! too (U123 — the ticker runs beside the serve future, before the
-//! client's handshake); and the abnormal end — the daemon lost
+//! client's handshake); the degraded fixture's cleanup running on the
+//! unwind path too (U124 — a panicking fixture scope leaves no shim or
+//! daemon behind); and the abnormal end — the daemon lost
 //! mid-session beyond the reconnect's recovery, exiting 1 without
 //! waiting for the client's still-open stdin (the binary's bounded
 //! teardown, pinned by a test that hung on the pre-fix code; the
@@ -29,8 +31,10 @@
 //! the repo node), two distinct slugs so the per-connection default
 //! has a real choice, every store handle dropped before the binary
 //! spawns (the advisory lock is per process). The daemon cleanup is
-//! the common drive's own rule; the attach test drives manually so
-//! the mid-session daemon census can run while the session is live.
+//! the common drive's own rule and, in the degraded window's tests
+//! (8 and 9), the fixture guard's drop; the attach test drives
+//! manually so the mid-session daemon census can run while the
+//! session is live.
 
 #![cfg_attr(
     test,
@@ -46,9 +50,10 @@
 mod common;
 
 mod shim {
+    use std::fs::File;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::path::Path;
-    use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
     use std::str::FromStr;
     use std::thread;
     use std::time::{Duration, Instant};
@@ -669,47 +674,27 @@ mod shim {
     #[test]
     fn a_daemon_killed_in_the_degraded_serve_is_reaped() {
         let root = shim_root();
-        // The daemon's startup ensure blocks on this lock, so the
-        // spawned child is alive but never binds and the shim's retry
-        // window expires into the degraded mode with the child held.
-        let ensure_lock = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.path().join("serve.lock"))
-            .expect("the ensure lock file opens");
-        ensure_lock.lock().expect("the ensure lock is held");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
-            .arg("--root")
-            .arg(root.path())
-            .arg("--repo")
-            .arg(FIXTURE)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the shim spawns");
-        let mut stdin = child.stdin.take().expect("the shim's stdin");
-        let mut stdout = BufReader::new(child.stdout.take().expect("the shim's stdout"));
+        // The fixture holds the ensure lock, so the daemon's startup
+        // ensure blocks and the spawned child is alive but never binds;
+        // the shim's retry window expires into the degraded mode with
+        // the child held.
+        let mut fixture = DegradedFixture::start(root.path());
         // The client's handshake rides the pipe until the degraded
         // mode starts serving after the real window.
-        stdin
-            .write_all(format!("{INITIALIZE}\n{INITIALIZED}\n").as_bytes())
-            .expect("the handshake is sent");
-        let mut handshake = String::new();
-        stdout
-            .read_line(&mut handshake)
-            .expect("the degraded handshake arrives");
+        fixture.send_handshake();
+        let handshake = fixture.receive();
         assert!(
             handshake.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"#),
             "{handshake}"
         );
         // The spawned daemon is alive and blocked in the ensure — the
         // one child the degraded arm holds.
-        let pids = daemon_pids(root.path());
-        assert_eq!(pids.len(), 1, "one spawned daemon blocks in the ensure");
-        let daemon = pids[0];
+        let daemon = fixture.wait_for_daemon();
+        assert_eq!(
+            daemon_pids(root.path()).len(),
+            1,
+            "one spawned daemon blocks in the ensure"
+        );
         // Kill it mid-serve: the shim is in the terminal degraded mode
         // and must reap the child without waiting for the client.
         let signal = Command::new("/bin/kill")
@@ -723,47 +708,14 @@ mod shim {
         // Pre-fix it stayed `<defunct>` until the client closed: the
         // degraded arm held the holder across `waiting()` with no
         // mid-serve reap.
-        let deadline = Instant::now() + EXIT_BOUND;
-        loop {
-            let output = Command::new("ps")
-                .args(["-p", &daemon.to_string(), "-o", "stat="])
-                .output()
-                .expect("ps runs");
-            if output.stdout.is_empty() {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the daemon ({daemon}) is reaped while the degraded shim lives; \
-                 ps stat: {}",
-                String::from_utf8_lossy(&output.stdout)
-            );
-            thread::sleep(Duration::from_millis(25));
-        }
-        drop(ensure_lock);
+        wait_until_gone(daemon, "the daemon is reaped while the degraded shim lives");
         // The completed degraded session still ends 0, silently.
-        drop(stdin);
-        let deadline = Instant::now() + EXIT_BOUND;
-        let status = loop {
-            if let Some(status) = child.try_wait().expect("the shim is waitable") {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "the shim exits 0 after the EOF");
-            thread::sleep(Duration::from_millis(25));
-        };
+        let (status, stderr) = fixture.finish();
         assert_eq!(status.code(), Some(0), "the completed session ends 0");
-        let mut stderr = String::new();
-        child
-            .stderr
-            .take()
-            .expect("the shim's stderr")
-            .read_to_string(&mut stderr)
-            .expect("read the shim's stderr");
         assert!(
             stderr.is_empty(),
             "the degraded session is silent: {stderr}"
         );
-        stop_daemon(root.path());
     }
 
     /// 9. A daemon killed BEFORE the degraded handshake is reaped
@@ -778,43 +730,14 @@ mod shim {
     #[test]
     fn a_daemon_killed_before_the_degraded_handshake_is_reaped() {
         let root = shim_root();
-        // The daemon's startup ensure blocks on this lock: the spawned
-        // child stays alive, never binds, and the shim's retry window
-        // expires into the degraded mode with the child held.
-        let ensure_lock = std::fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(root.path().join("serve.lock"))
-            .expect("the ensure lock file opens");
-        ensure_lock.lock().expect("the ensure lock is held");
-        let mut child = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
-            .arg("--root")
-            .arg(root.path())
-            .arg("--repo")
-            .arg(FIXTURE)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("the shim spawns");
-        let mut stdin = child.stdin.take().expect("the shim's stdin");
-        let mut stdout = BufReader::new(child.stdout.take().expect("the shim's stdout"));
+        // The fixture holds the ensure lock: the spawned daemon stays
+        // alive, never binds, and the shim's retry window expires into
+        // the degraded mode with the child held.
+        let mut fixture = DegradedFixture::start(root.path());
         // No handshake yet: the client stays silent while the shim's
         // connect window runs. Wait for the spawned daemon, blocked in
         // the ensure.
-        let deadline = Instant::now() + EXIT_BOUND;
-        let daemon = loop {
-            if let Some(&pid) = daemon_pids(root.path()).first() {
-                break pid;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the spawned daemon appears within the bound"
-            );
-            thread::sleep(Duration::from_millis(25));
-        };
+        let daemon = fixture.wait_for_daemon();
         assert_eq!(
             daemon_pids(root.path()).len(),
             1,
@@ -835,7 +758,11 @@ mod shim {
         // shim is inside the degraded serve, awaiting initialize.
         thread::sleep(RETRY_WINDOW + Duration::from_secs(1));
         assert!(
-            child.try_wait().expect("the shim is waitable").is_none(),
+            fixture
+                .shim()
+                .try_wait()
+                .expect("the shim is waitable")
+                .is_none(),
             "the shim serves degraded while the client is silent"
         );
         // Kill the child before the handshake: the degraded arm must
@@ -850,59 +777,253 @@ mod shim {
         // killed daemon must be gone from the process table. Pre-fix it
         // stayed `<defunct>` until the client's handshake arrived: the
         // degraded arm awaited `serve()` before its reaper loop began.
-        let deadline = Instant::now() + EXIT_BOUND;
-        loop {
-            let output = Command::new("ps")
-                .args(["-p", &daemon.to_string(), "-o", "stat="])
-                .output()
-                .expect("ps runs");
-            if output.stdout.is_empty() {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "the daemon ({daemon}) is reaped while the degraded shim lives \
-                 before the handshake; ps stat: {}",
-                String::from_utf8_lossy(&output.stdout)
-            );
-            thread::sleep(Duration::from_millis(25));
-        }
+        wait_until_gone(
+            daemon,
+            "the daemon is reaped while the degraded shim lives before the handshake",
+        );
         // The degraded serve still answers the handshake driven late,
         // and the completed session still ends 0, silently.
-        stdin
-            .write_all(format!("{INITIALIZE}\n{INITIALIZED}\n").as_bytes())
-            .expect("the handshake is sent");
-        let mut handshake = String::new();
-        stdout
-            .read_line(&mut handshake)
-            .expect("the degraded handshake arrives");
+        fixture.send_handshake();
+        let handshake = fixture.receive();
         assert!(
             handshake.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"#),
             "{handshake}"
         );
-        drop(ensure_lock);
-        drop(stdin);
-        let deadline = Instant::now() + EXIT_BOUND;
-        let status = loop {
-            if let Some(status) = child.try_wait().expect("the shim is waitable") {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "the shim exits 0 after the EOF");
-            thread::sleep(Duration::from_millis(25));
-        };
+        let (status, stderr) = fixture.finish();
         assert_eq!(status.code(), Some(0), "the completed session ends 0");
-        let mut stderr = String::new();
-        child
-            .stderr
-            .take()
-            .expect("the shim's stderr")
-            .read_to_string(&mut stderr)
-            .expect("read the shim's stderr");
         assert!(
             stderr.is_empty(),
             "the degraded session is silent: {stderr}"
         );
-        stop_daemon(root.path());
+    }
+
+    /// 10. The degraded fixture's cleanup is unwind-safe (U124): a
+    ///     scoped fixture that panics before its explicit cleanup must
+    ///     still leave no shim and no daemon behind. Tests 8 and 9
+    ///     hold the ensure lock and spawn before their cleanup, so a
+    ///     failed assertion there would otherwise leak the blocked
+    ///     daemon and the shim into the next test's pid census.
+    #[test]
+    fn a_panicking_fixture_leaves_no_processes() {
+        let root = shim_root();
+        let mut shim_pid = None;
+        let mut daemon_pid = None;
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let fixture = DegradedFixture::start(root.path());
+            shim_pid = Some(fixture.shim_pid());
+            daemon_pid = Some(fixture.wait_for_daemon());
+            panic!("the fixture scope panics before its explicit cleanup");
+        }));
+        assert!(panicked.is_err(), "the fixture scope unwinds");
+        let shim = shim_pid.expect("the shim pid was captured before the panic");
+        let daemon = daemon_pid.expect("the daemon pid was captured before the panic");
+        wait_until_gone(shim, "the shim is gone after the fixture's unwind");
+        wait_until_gone(daemon, "the daemon is gone after the fixture's unwind");
+        assert!(
+            daemon_pids(root.path()).is_empty(),
+            "no daemon remains for the root"
+        );
+    }
+
+    /// A degraded-window fixture: `serve.lock` held, the shim spawned
+    /// with its stdio taken. Tests 8 and 9 drive it directly; the
+    /// unwind-safety pin (U124) panics inside it before any explicit
+    /// cleanup. The drop always cleans up — close the client, wait or
+    /// kill the shim, kill any daemon still blocked in the ensure,
+    /// release the lock — so a failed assertion cannot leak a process
+    /// into the next test's pid census.
+    struct DegradedFixture {
+        root: PathBuf,
+        ensure_lock: Option<File>,
+        shim: Option<Child>,
+        stdin: Option<ChildStdin>,
+        stdout: BufReader<ChildStdout>,
+    }
+
+    impl DegradedFixture {
+        /// Holds the ensure lock, spawns the shim over `root` with
+        /// `--repo fixture`, and takes its stdio. The lock is held for
+        /// the fixture's whole life; the drop releases it.
+        fn start(root: &Path) -> Self {
+            let ensure_lock = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create(true)
+                .truncate(false)
+                .open(root.join("serve.lock"))
+                .expect("the ensure lock file opens");
+            ensure_lock.lock().expect("the ensure lock is held");
+            let mut shim = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
+                .arg("--root")
+                .arg(root)
+                .arg("--repo")
+                .arg(FIXTURE)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("the shim spawns");
+            let stdin = shim.stdin.take().expect("the shim's stdin");
+            let stdout = BufReader::new(shim.stdout.take().expect("the shim's stdout"));
+            Self {
+                root: root.to_path_buf(),
+                ensure_lock: Some(ensure_lock),
+                shim: Some(shim),
+                stdin: Some(stdin),
+                stdout,
+            }
+        }
+
+        /// The live shim handle.
+        fn shim(&mut self) -> &mut Child {
+            self.shim.as_mut().expect("the shim handle")
+        }
+
+        /// The shim's pid.
+        fn shim_pid(&self) -> u32 {
+            self.shim.as_ref().expect("the shim handle").id()
+        }
+
+        /// Writes one line to the shim.
+        fn send(&mut self, line: &str) {
+            let stdin = self.stdin.as_mut().expect("the shim's stdin");
+            stdin.write_all(line.as_bytes()).expect("write the line");
+            stdin.write_all(b"\n").expect("terminate the line");
+        }
+
+        /// Reads one response line.
+        fn receive(&mut self) -> String {
+            let mut line = String::new();
+            self.stdout
+                .read_line(&mut line)
+                .expect("the shim's response line");
+            assert!(!line.is_empty(), "the shim closed its stdout");
+            line
+        }
+
+        /// Sends the initialize request and its completion notification.
+        fn send_handshake(&mut self) {
+            self.send(INITIALIZE);
+            self.send(INITIALIZED);
+        }
+
+        /// Waits for the daemon the shim spawned (blocked in the held
+        /// ensure) and returns its pid.
+        fn wait_for_daemon(&self) -> u32 {
+            let deadline = Instant::now() + EXIT_BOUND;
+            loop {
+                if let Some(&pid) = daemon_pids(&self.root).first() {
+                    return pid;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "the spawned daemon appears within the bound"
+                );
+                thread::sleep(Duration::from_millis(25));
+            }
+        }
+
+        /// Closes the client, waits out the shim's exit within
+        /// [`EXIT_BOUND`], and returns its status and stderr — the
+        /// green path's assertions. The drop then releases the lock and
+        /// sweeps any daemon still standing.
+        fn finish(&mut self) -> (ExitStatus, String) {
+            drop(self.stdin.take());
+            let deadline = Instant::now() + EXIT_BOUND;
+            // The handle stays in the fixture: a timeout assertion must
+            // leave the child for the drop to kill, not leak it with the
+            // unwinding frame.
+            let shim = self.shim.as_mut().expect("the shim handle");
+            let status = loop {
+                if let Some(status) = shim.try_wait().expect("the shim is waitable") {
+                    break status;
+                }
+                assert!(Instant::now() < deadline, "the shim exits after the EOF");
+                thread::sleep(Duration::from_millis(25));
+            };
+            let mut stderr = String::new();
+            shim.stderr
+                .take()
+                .expect("the shim's stderr")
+                .read_to_string(&mut stderr)
+                .expect("read the shim's stderr");
+            (status, stderr)
+        }
+    }
+
+    impl Drop for DegradedFixture {
+        /// The unwind path's cleanup, also the green path's tail: the
+        /// client close, a bounded shim wait then kill, the blocked
+        /// daemon's SIGKILL (a drain SIGTERM cannot be answered while
+        /// the ensure is blocked), and the lock release. The drop
+        /// asserts nothing itself; `daemon_pids` still panics if `ps`
+        /// cannot run, the precondition every cleanup path shares.
+        fn drop(&mut self) {
+            drop(self.stdin.take());
+            if let Some(mut shim) = self.shim.take() {
+                let deadline = Instant::now() + EXIT_BOUND;
+                loop {
+                    match shim.try_wait() {
+                        Ok(Some(_)) => break,
+                        Ok(None) if Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(25));
+                        }
+                        Ok(None) | Err(_) => {
+                            let _ = shim.kill();
+                            let _ = shim.wait();
+                            break;
+                        }
+                    }
+                }
+            }
+            kill_daemons(&self.root);
+            drop(self.ensure_lock.take());
+        }
+    }
+
+    /// SIGKILLs every daemon serving `root`, bounded: the drop path's
+    /// sweep, with no assertion of its own (`daemon_pids` still panics
+    /// if `ps` cannot run). The blocked ensure cannot answer SIGTERM
+    /// until the lock it waits on is released, so the sweep kills first
+    /// and the drop releases the lock after.
+    fn kill_daemons(root: &Path) {
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let pids = daemon_pids(root);
+            if pids.is_empty() {
+                return;
+            }
+            for pid in pids {
+                let _ = Command::new("/bin/kill")
+                    .arg("-9")
+                    .arg(pid.to_string())
+                    .status();
+            }
+            if Instant::now() >= deadline {
+                return;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    /// Waits, bounded, for one process to leave the table.
+    fn wait_until_gone(pid: u32, what: &str) {
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let output = Command::new("ps")
+                .args(["-p", &pid.to_string(), "-o", "stat="])
+                .output()
+                .expect("ps runs");
+            if output.stdout.is_empty() {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{what} ({pid}); ps stat: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
     }
 
     /// Drives the shim in the protocol suite's shape — every request
