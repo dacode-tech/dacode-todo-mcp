@@ -30,10 +30,14 @@ session tracking runs through the wired `todo-mcp_*` tools, and the
 live epic's handover is the store's latest H node (`handover_show`;
 the migrated `docs/implementation/handover/E<n>.md` files are frozen
 history).
-The live epic is E19, tracker v2 — session-state integrity and tracker
-ergonomics (the user's 2026-12-08 six-item report; D31–D34 signed):
-status aliases and auto-unblocking, waves, handovers and search
-(the store: `handover_show` for E19). E18, public-tree hygiene and
+E19, tracker v2 — session-state integrity and tracker ergonomics (the
+user's 2026-12-08 six-item report; D31–D34 signed) — is closed
+2026-12-09: status aliases and auto-unblocking, waves, handovers and
+search are delivered, and no epic is live. The latest work is E7's
+shim-zombie pair, U121/U122 (67a3528, 4b6a4a9; the store:
+`handover_show` for E7), and the open epics E7/E8/E17 hold only the
+residual items — U49 deferred, U92 blocked on a brew host, and
+U90/U108 deferred on the release setup. E18, public-tree hygiene and
 the history restart (D30, signed 2026-11-08), is closed: the tree
 carries no vendor or internal-project detail, and the history restarts
 as one root commit whose first release is v0.1.2.
