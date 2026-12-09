@@ -14,8 +14,8 @@
 //! types, named fields in the domain's declaration order (D14 — the
 //! wire matches the domain's canonical spelling), with ids and
 //! timestamps as `String`s in their canonical spellings and the
-//! vocabulary enums mirrored variant-for-variant (`dto.rs`, shared
-//! with t35/t36). §5.2's total orders reach the wire intact: arrays
+//! vocabulary enums mirrored variant-for-variant (`dto/vocab.rs`,
+//! shared with t35/t36). §5.2's total orders reach the wire intact: arrays
 //! preserve order (§6.3), and the `blocked_by` conversion walks the
 //! domain's `Vec<BlockEnd>` in order — the two-run contract the field
 //! doc states (t28's ruling: a schema describing that field must say

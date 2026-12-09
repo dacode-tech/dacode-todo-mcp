@@ -36,7 +36,7 @@
 //! # The shapes
 //!
 //! The add params mirror the domain drafts field-for-field (§6):
-//! enums as the `dto.rs` mirrors, ids and slugs as plain `String`s
+//! enums as the `dto/vocab.rs` mirrors, ids and slugs as plain `String`s
 //! parsed with `FromStr` — a malformed value is §6.1's `invalid`
 //! through the carrier before the store is touched (the
 //! registry.rs/query.rs/listing.rs precedent) — `until` a `String`

@@ -20,8 +20,8 @@
 //! generation-side lever): adopted-repo agents emit enum values
 //! unquoted — `{"status": open}` — while plain string fields are
 //! always quoted, and the values sat two indirections away behind
-//! `$ref → $defs oneOf-of-consts`. Every vocabulary enum is
-//! `#[schemars(inline)]` (dto.rs, edges.rs), so its oneOf-of-consts
+//! `$ref → $defs oneOf-of-consts`. Every scalar vocabulary enum is
+//! `#[schemars(inline)]` (dto/vocab.rs, edges.rs), so its oneOf-of-consts
 //! reaches every use site inline, and [`flatten_inline_enums`] rewrites
 //! it to the flat idiom the function-calling training distribution
 //! uses — `{"type": "string", "enum": ["open", …]}`, the values quoted
