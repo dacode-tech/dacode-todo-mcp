@@ -48,18 +48,18 @@
 //! on every add — the draft requires it, and a defaulted status would
 //! hide which closure discipline the caller is reaching for.
 //!
-//! The update params mirror the store's patch DTOs (`event.rs`:
+//! The update params mirror the store's patch DTOs (`event/patch.rs`:
 //! `TaskPatch` and its sibling DTOs) field-for-field with wire
 //! types, so the semantics a client sees are the semantics the log
 //! records: RFC 7386 three-state — a field absent is untouched,
 //! `null` clears an optional one, a value replaces it whole. The
 //! three-state fields deserialize through a server-local
-//! [`double_option`] (the store's own `event.rs` precedent is private
-//! there, so this is a copy, not a lift; the semantics are pinned by
-//! the tests, not by shared code). `task_update`'s `epic` is a plain
-//! `Option` — a reparenting cannot be "cleared" — and maps straight
-//! onto `TaskPatch::epic` (§5.1: reparenting is a validated update,
-//! no separate verb, in the log or on the wire).
+//! [`double_option`] (the store's own `event/patch.rs` precedent is
+//! module-private there, so this is a copy, not a lift; the semantics
+//! are pinned by the tests, not by shared code). `task_update`'s `epic`
+//! is a plain `Option` — a reparenting cannot be "cleared" — and maps
+//! straight onto `TaskPatch::epic` (§5.1: reparenting is a validated
+//! update, no separate verb, in the log or on the wire).
 //!
 //! # The closure discipline
 //!
@@ -131,7 +131,7 @@ use crate::{ServerState, TodoServer, ToolError, error_carrier, repo_of, structur
 /// `Option<Option<T>>` cannot tell absent from `null` — both arrive
 /// as `None` — and `#[serde(default)]` plus this function split them:
 /// `null` becomes `Some(None)`, a value `Some(Some(value))`. The
-/// store's `event.rs` runs the identical copy privately (a
+/// store's `event/patch.rs` runs the identical copy module-privately (a
 /// cross-crate lift would widen the engine's public surface for one
 /// ten-line function), so the semantics are pinned here by the write
 /// suite, not by shared code.
