@@ -59,7 +59,10 @@ mod protocol {
         at most one `wave`. Handovers record session state: `handover_add` \
         records one against exactly one scope — an `epic` or a `wave`, never \
         both; `handover_show` answers the latest recording for a scope, and \
-        `handover_list` lists a repo's recordings by scope. One epic's \
+        `handover_list` lists a repo's recordings by scope. `search` finds \
+        open and closed tasks and recorded handovers by a Rust `regex` \
+        pattern, optionally narrowed by a `field:` prefix or the task \
+        filters. One epic's \
         subtree is `graph_show` with the `epic` parameter — there is no \
         `epic_show` tool; the per-node shows are `repo_show`, `task_show` \
         and `decision_show`. Closing a task requires \
@@ -299,6 +302,7 @@ mod protocol {
                 "repo_set_path",
                 "repo_show",
                 "reward_reflect",
+                "search",
                 "status_summary",
                 "task_add",
                 "task_link",

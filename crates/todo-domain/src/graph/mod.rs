@@ -65,7 +65,8 @@
 //!   edge types and their mutations, `drafts` the add-API input shapes,
 //!   `nodes` the node mutations, `order` the §5.2 canonical-order
 //!   derivation, `select` the §5.2 selection half, `items` the §5.2
-//!   batch half, `list` the §6 listing reads, `summary` D16's roll-up
+//!   batch half, `list` the §6 listing reads, `search` the §6.5
+//!   repository-scoped query (D34), `summary` D16's roll-up
 //!   and the blocked-by rule the annotated surfaces share. Every
 //!   mutation validates on a local before touching `self`, which is
 //!   what makes rejection atomic without a rollback path.
@@ -76,6 +77,7 @@ mod items;
 mod list;
 mod nodes;
 mod order;
+mod search;
 mod select;
 mod state;
 mod summary;
@@ -87,6 +89,10 @@ pub use drafts::{DecisionDraft, DocDraft, EpicDraft, HandoverDraft, TaskDraft, W
 pub use edges::{BlockEnd, BlocksEdge};
 pub use items::{NextItem, NextItems};
 pub use list::TaskFilter;
+pub use search::{
+    SEARCH_LIMIT_CAP, SEARCH_SNIPPET_CHARS, SearchField, SearchFilter, SearchHit, SearchHitKind,
+    SearchQuery, SearchScope,
+};
 pub use select::{DeferredSummary, NextTask};
 pub use state::{Counters, Graph};
 pub use summary::{Blocker, DecisionCounts, OpenTotals, StatusCounts, StatusSummary, TaskRow};

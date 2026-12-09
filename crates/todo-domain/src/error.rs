@@ -10,8 +10,9 @@
 //!   identities a client may branch on; messages are context for a human
 //!   reader and never the contract.
 //! - [`ValueError`] is the error of value *construction*: a malformed
-//!   slug, id, timestamp, date or reference handed in by a caller. It
-//!   carries no code **in this crate**: the §6.1 list is versioned like
+//!   slug, id, timestamp, date, reference or search pattern handed in
+//!   by a caller. It carries no code **in this crate**: the §6.1 list
+//!   is versioned like
 //!   the store format and closed to extension by the domain, which is
 //!   exactly why giving it a wire identity was U9, a user decision, and
 //!   not a variant added here. Since that decision §6.1 names the mapping
@@ -200,6 +201,13 @@ pub enum ValueError {
         /// The offending target.
         target: String,
     },
+    /// The string is not a valid search pattern (spec §6.5, D34).
+    InvalidPattern {
+        /// The offending pattern text, with any field prefix removed.
+        pattern: String,
+        /// The regex engine's parse error.
+        reason: String,
+    },
 }
 
 impl fmt::Display for ValueError {
@@ -213,6 +221,9 @@ impl fmt::Display for ValueError {
             Self::InvalidDate { input } => write!(f, "invalid YYYY-MM-DD date: {input:?}"),
             Self::InvalidReference { reason, target } => {
                 write!(f, "invalid reference target {target:?}: {reason}")
+            }
+            Self::InvalidPattern { pattern, reason } => {
+                write!(f, "invalid search pattern {pattern:?}: {reason}")
             }
         }
     }

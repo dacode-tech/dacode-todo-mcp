@@ -48,7 +48,12 @@
 //! rows ([`TaskFilter`], [`TaskRow`]), and
 //! [`Graph::epic_list`], [`Graph::decision_list`] and
 //! [`Graph::doc_list`] list their node kinds in ascending-id order.
-//! D16's roll-up landed beside them: [`Graph::status_summary`] and
+//! §6.5's search (D34) sits beside the listings:
+//! [`SearchQuery::compile`] parses the optional `field:` prefix and the
+//! Rust `regex` pattern, and [`Graph::search`] returns bounded,
+//! canonically ordered [`SearchHit`]s over tasks and handovers under
+//! [`SearchFilter`] and a [`SearchScope`]. D16's roll-up landed beside
+//! them: [`Graph::status_summary`] and
 //! [`Graph::status_summary_of_epic`] count a repo, epic or wave scope's
 //! nodes by kind and status with the non-terminal open totals and the
 //! deferred summary ([`StatusSummary`]), and the rows' `blocked_by`
@@ -82,7 +87,9 @@ pub use error::{DomainError, ErrorCode, ValueError};
 pub use graph::{
     BlockEnd, Blocker, BlocksEdge, Counters, DecisionCounts, DecisionDraft, DeferredSummary,
     DocDraft, EpicDraft, Graph, HandoverDraft, NextItem, NextItems, NextTask, OpenTotals,
-    StatusCounts, StatusSummary, TaskDraft, TaskFilter, TaskRow, WaveDraft,
+    SEARCH_LIMIT_CAP, SEARCH_SNIPPET_CHARS, SearchField, SearchFilter, SearchHit, SearchHitKind,
+    SearchQuery, SearchScope, StatusCounts, StatusSummary, TaskDraft, TaskFilter, TaskRow,
+    WaveDraft,
 };
 pub use id::{DecisionId, DocId, EpicId, HandoverId, MAX_SLUG_LEN, RepoSlug, TaskId, WaveId};
 pub use node::{Confidence, Decision, Doc, Epic, Handover, HandoverScope, Repo, Task, Wave};

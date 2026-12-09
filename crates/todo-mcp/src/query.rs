@@ -99,6 +99,7 @@ pub(crate) struct NextItemsParams {
     /// The optional task scope (§5.2): the batch becomes that task's transitive dependents, each marked actionable or held; mutually exclusive with `epic` and `wave`.
     pub task: Option<String>,
     /// How many rows the batch holds at most (§5.2); absent means 10.
+    #[serde(default)]
     #[schemars(schema_with = "crate::schema::optional_u64")]
     pub limit: Option<u64>,
 }

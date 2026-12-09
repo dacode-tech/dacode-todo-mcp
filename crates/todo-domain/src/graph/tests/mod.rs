@@ -27,6 +27,7 @@ mod handovers;
 mod items;
 mod list;
 mod order;
+mod search;
 mod seeded;
 mod select;
 mod summary;

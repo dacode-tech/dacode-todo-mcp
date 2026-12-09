@@ -179,7 +179,7 @@ todo-mcp repair --root ~/.local/share/dacode-todo --repo dacode --dry-run
 
 ## The tool surface
 
-Thirty-three tools over stdio, grouped: the registry
+Thirty-four tools over stdio, grouped: the registry
 (`repo_register`/`repo_list`/`repo_show`/`repo_set_path`), epics, waves
 (`wave_add`/`wave_list`/`wave_update` — the repo-scoped parallel-work
 grouping, one optional wave per task), task CRUD and listing
@@ -189,10 +189,12 @@ deferred-readiness, each row carrying its `blocked_by` blockers), the
 system exists for (`next_task`, `next_items`, `status_summary` — each
 taking an optional `wave` beside `epic`), decision dossiers, handover
 recordings (`handover_add`/`handover_show`/`handover_list` — the
-five-field session state, scoped to an epic or a wave), registered
-documents for stable citation, `graph_show` (a complete handover dump
-of the graph), `import_md`, and the opt-in rewards reflection
-(`reward_reflect`).
+five-field session state, scoped to an epic or a wave), `search` (a
+Rust regex over open and closed tasks and recorded handovers, with
+optional field prefixes, canonical order and bounded snippets),
+registered documents for stable citation, `graph_show` (a complete
+handover dump of the graph), `import_md`, and the opt-in rewards
+reflection (`reward_reflect`).
 Writes return the new state, so a client never needs a
 read-after-write round trip; errors are structured data with stable
 codes, never bare strings.

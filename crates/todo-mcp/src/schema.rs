@@ -8,7 +8,8 @@
 //! advertises therefore strips the integer-family format hints:
 //! [`output_for_type`] wraps rmcp's `schema_for_type` at every
 //! `output_schema` site, and [`optional_u64`] is the `schema_with`
-//! spelling for the one `u64` input field (`next_items`'s `limit`).
+//! spelling for the `u64` input fields (`next_items`'s and `search`'s
+//! `limit`).
 //! The strip is surgical — exactly the integer family, never a
 //! standard format like `date-time` — and pinned from the wire by the
 //! `tools/list` test that walks every advertised schema
@@ -185,8 +186,8 @@ pub(crate) fn flatten_input(schema: &mut Arc<JsonObject>) {
 /// Delegates to schemars' own `Option<u64>` implementation — so the
 /// nullability semantics are schemars', never hand-written — and then
 /// strips the integer-family format it emits. The `schema_with` target
-/// for `next_items`'s `limit`, the one `u64` input field; reusable by
-/// any future optional-count parameter.
+/// for `next_items`'s and `search`'s `limit`; reusable by any future
+/// optional-count parameter.
 pub(crate) fn optional_u64(generator: &mut SchemaGenerator) -> Schema {
     let mut schema = <Option<u64> as JsonSchema>::json_schema(generator);
     if let Some(object) = schema.as_object_mut() {

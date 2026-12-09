@@ -28,6 +28,11 @@ dacode-json = { git = "https://github.com/dacode-tech/dacode-json", rev = "7aac8
 # the root like every other (U8's precedent), consumed as
 # `lexopt = { workspace = true }`.
 lexopt = "0.3"
+# The search matcher (D34, signed 2026-12-08, spec §6.5): Rust `regex`,
+# linear-time and backtracking-free, so a caller-supplied pattern cannot
+# cause a ReDoS. Consumed by `todo-domain` because search is query logic
+# (spec §2); no other crate names it.
+regex = "1"
 # The MCP wire (rmcp 3.5.0, user-approved 2026-10-27, spec §6.3): the
 # server binary's transport and macros. serde_json carries D14's
 # `preserve_order` — the determinism dependency, not a preference: rmcp

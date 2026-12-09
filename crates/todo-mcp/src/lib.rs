@@ -138,6 +138,7 @@ mod registry;
 pub mod render;
 mod rewards;
 mod schema;
+mod search;
 pub mod serve;
 pub mod shim;
 mod state;

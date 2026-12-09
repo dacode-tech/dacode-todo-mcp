@@ -334,6 +334,7 @@ fn tools_list_advertises_output_schemas_with_single_line_descriptions() {
             "repo_set_path",
             "repo_show",
             "reward_reflect",
+            "search",
             "status_summary",
             "task_add",
             "task_link",
@@ -345,7 +346,7 @@ fn tools_list_advertises_output_schemas_with_single_line_descriptions() {
             "wave_list",
             "wave_update"
         ],
-        "all thirty-three landed tools, sorted by name"
+        "all thirty-four landed tools, sorted by name"
     );
     for tool in tools {
         assert!(
@@ -429,6 +430,48 @@ fn next_items_limit_keeps_its_nullable_integer_shape() {
         "limit carries a format hint: {:?}",
         limit["format"]
     );
+}
+
+/// The optional `limit` fields stay optional in the advertised schemas:
+/// `next_items` and `search` both take an absent `limit` (defaults 10 and
+/// 20), so a schema-validating client must be able to omit it. The
+/// `schema_with` customization must not smuggle the field into
+/// `required`; `search`'s only required parameter is `query`.
+#[test]
+fn limit_stays_optional_in_the_advertised_schemas() {
+    let root = fixture();
+    let request = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#.to_owned();
+    let driven = drive(root.path(), &[request]);
+    assert!(
+        driven.status.success(),
+        "a completed handshake ends 0; stderr: {}",
+        driven.stderr
+    );
+    let value: Value = serde_json::from_str(&driven.responses[0]).expect("tools/list answers JSON");
+    let tools = value["result"]["tools"].as_array().expect("the tool list");
+    let required_of = |name: &str| -> Vec<String> {
+        let tool = tools
+            .iter()
+            .find(|tool| tool["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is advertised"));
+        tool["inputSchema"]["required"]
+            .as_array()
+            .map(|required| {
+                required
+                    .iter()
+                    .filter_map(|key| key.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    for name in ["next_items", "search"] {
+        let required = required_of(name);
+        assert!(
+            !required.iter().any(|key| key == "limit"),
+            "{name} marks limit required: {required:?}"
+        );
+    }
+    assert_eq!(required_of("search"), vec!["query".to_owned()]);
 }
 
 /// The walk behind the no-format pin: collects every `"format"` key

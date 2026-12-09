@@ -125,7 +125,10 @@ const INSTRUCTIONS: &str = "You are connected to a deterministic task-graph serv
     at most one `wave`. Handovers record session state: `handover_add` \
     records one against exactly one scope — an `epic` or a `wave`, never \
     both; `handover_show` answers the latest recording for a scope, and \
-    `handover_list` lists a repo's recordings by scope. One epic's \
+    `handover_list` lists a repo's recordings by scope. `search` finds \
+    open and closed tasks and recorded handovers by a Rust `regex` \
+    pattern, optionally narrowed by a `field:` prefix or the task \
+    filters. One epic's \
     subtree is `graph_show` with the `epic` parameter — there is no \
     `epic_show` tool; the per-node shows are `repo_show`, `task_show` and \
     `decision_show`. Closing a task requires \
@@ -284,7 +287,8 @@ impl TodoServer {
         // cluster's home file, with its family modules' `docs_router`,
         // `decisions_router`, `waves_router` and `handovers_router` —
         // U78's split), `edges.rs`'s `edges_router`, `importer.rs`'s
-        // `import_router`, `rewards.rs`'s `rewards_router` — each
+        // `import_router`, `rewards.rs`'s `rewards_router`,
+        // `search.rs`'s `search_router` — each
         // cluster file owning its own block and no cluster editing
         // another's. Merge order is wire-invisible: the router is a
         // name-keyed map and `list_all` sorts by name (§6.3), so later
@@ -300,6 +304,7 @@ impl TodoServer {
         tool_router.merge(Self::edges_router());
         tool_router.merge(Self::import_router());
         tool_router.merge(Self::rewards_router());
+        tool_router.merge(Self::search_router());
         // The input schemas' enum flatten (t88): the `#[tool]` macro
         // generates them inside rmcp, so the merged router is the one
         // seam this crate owns over what `tools/list` advertises —
