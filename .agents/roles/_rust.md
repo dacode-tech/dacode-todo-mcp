@@ -84,6 +84,12 @@
   the test or golden that enforces the property. Anything that genuinely
   must be counted has a ledger outside the source: file sizes are board
   §5's, test counts are the gate run's.
+- **A census claim is a tree-wide assertion with no mechanical check.**
+  "`X` appears only here" is falsified by a commit in another file — two
+  `std::time::Instant` censuses went stale that way. Grep before writing
+  one (`rg -n '\bX\b' crates/`) and name the true sites; when adding a
+  new use of a censused item, grep for the census and move it in the same
+  commit (the general rule is `.agents/pitfalls.md` 5.2).
 - `// SAFETY:` is mandatory on every `unsafe` block and must state the
   invariant that makes it sound — `unsafe` should be vanishingly rare in
   this workspace and each occurrence is a review event.
