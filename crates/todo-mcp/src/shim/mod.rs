@@ -25,11 +25,14 @@
 //! execute at all skips the window (the failure mode answers at
 //! once); a connect that succeeds but dies before the preamble write
 //! folds back into the window — the peer vanished between its accept
-//! and the write. An exited child is reaped opportunistically inside
-//! the loop: the window's retries are for whatever daemon ends up at
-//! the socket, not this child in particular (U67's update cycle
-//! restarting one is found the same way), and an unreaped exit would
-//! hold the pid as a zombie for the window's remainder.
+//! and the write. The spawned child's handle is carried for the
+//! shim's whole life — the window's retries are for whatever daemon
+//! ends up at the socket, not this child in particular (U67's update
+//! cycle restarting one is found the same way) — and exited children
+//! are reaped inside the loop, on the reconnect path and at session
+//! teardown (U121): a daemon killed after the connect window, during
+//! a live proxy session, would otherwise hold its pid as a zombie
+//! until the shim exits.
 //!
 //! # The failure mode (D25's no fallback, deliberately)
 //!
@@ -144,10 +147,17 @@ pub async fn run(root: &DataRoot, repo: Option<RepoSlug>, cwd: Option<PathBuf>) 
     // daemon spawns only at a reconnect, after an update may have
     // replaced the binary — see [`EXECUTABLE`].
     EXECUTABLE.get_or_init(resolve_executable);
-    match connect(root, repo.as_ref(), cwd.as_deref()).await {
-        ConnectPhase::Connected(stream) => proxy(root, repo.as_ref(), cwd.as_deref(), stream).await,
+    let mut children: Vec<Child> = Vec::new();
+    let outcome = match connect(root, repo.as_ref(), cwd.as_deref(), &mut children).await {
+        ConnectPhase::Connected(stream) => {
+            proxy(root, repo.as_ref(), cwd.as_deref(), stream, &mut children).await
+        }
         ConnectPhase::Unavailable(message) => degraded(message).await,
-    }
+    };
+    // A daemon may have exited just as the session ended: reap it
+    // before the shim itself exits (U121).
+    reap_exited(&mut children);
+    outcome
 }
 
 /// The connect phase's answer: a connected, preamble-written socket,
@@ -161,13 +171,23 @@ enum ConnectPhase {
 }
 
 /// The connect phase: attach if a daemon answers, spawn one if none
-/// does, retry within the window. See the module doc for the edges —
-/// the fold-back and the opportunistic reap.
-async fn connect(root: &DataRoot, repo: Option<&RepoSlug>, cwd: Option<&Path>) -> ConnectPhase {
+/// does, retry within the window. `children` holds the daemons this
+/// shim spawned — live ones kept, exited ones reaped and dropped
+/// (U121), so an exit is never held as a zombie. See the module doc
+/// for the edges — the fold-back and the opportunistic reap.
+async fn connect(
+    root: &DataRoot,
+    repo: Option<&RepoSlug>,
+    cwd: Option<&Path>,
+    children: &mut Vec<Child>,
+) -> ConnectPhase {
     let path = socket_path(root);
     let preamble = preamble_line(repo, cwd);
     let deadline = Instant::now() + RETRY_WINDOW;
-    let mut child: Option<Child> = None;
+    // One spawn per connect call, however long the window runs: the
+    // retries are for a daemon reaching the socket, not for spawning
+    // again.
+    let mut spawned = false;
     loop {
         if let Ok(mut stream) = UnixStream::connect(&path).await {
             // A connect that succeeds is half a session: the peer can
@@ -177,9 +197,12 @@ async fn connect(root: &DataRoot, repo: Option<&RepoSlug>, cwd: Option<&Path>) -
                 return ConnectPhase::Connected(stream);
             }
         }
-        if child.is_none() {
+        if !spawned {
             match spawn_daemon(root) {
-                Ok(spawned) => child = Some(spawned),
+                Ok(spawned_child) => {
+                    children.push(spawned_child);
+                    spawned = true;
+                }
                 // A spawn that fails to execute at all cannot become
                 // a daemon by waiting: the failure mode answers now.
                 Err(message) => return ConnectPhase::Unavailable(message),
@@ -189,10 +212,18 @@ async fn connect(root: &DataRoot, repo: Option<&RepoSlug>, cwd: Option<&Path>) -
             return ConnectPhase::Unavailable(unavailable_message(&path));
         }
         sleep(RETRY_INTERVAL).await;
-        if let Some(spawned) = &mut child {
-            let _ = spawned.try_wait();
-        }
+        reap_exited(children);
     }
+}
+
+/// Reaps every carried child that has already exited and drops it
+/// from the holder, keeping only the live ones: `Child`'s drop does
+/// not kill, so a live daemon survives the shim exactly as before,
+/// while an exited one must not hold its pid as a zombie (U121). A
+/// `try_wait` error drops the handle too — there is nothing left to
+/// reap.
+fn reap_exited(children: &mut Vec<Child>) {
+    children.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
 }
 
 /// This binary's path, resolved once at the shim's start (U91). On

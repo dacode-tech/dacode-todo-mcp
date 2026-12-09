@@ -9,11 +9,14 @@
 //! (byte-compared against a daemon-backed session's, so a client
 //! cannot tell the modes apart) and every `tools/call` answering
 //! §6.1's `io` carrier; the daemon spawned when absent and attached
-//! to (never duplicated) when present; and the abnormal end — the
-//! daemon lost mid-session beyond the reconnect's recovery, exiting
-//! 1 without waiting for the client's still-open stdin (the binary's
-//! bounded teardown, pinned by a test that hung on the pre-fix code;
-//! the reconnect's success path is the update suite's, U67).
+//! to (never duplicated) when present; the daemon killed after the
+//! connect window reaped while the shim still lives (U121 — the
+//! spawned handle is carried, not dropped at connect success); and
+//! the abnormal end — the daemon lost mid-session beyond the
+//! reconnect's recovery, exiting 1 without waiting for the client's
+//! still-open stdin (the binary's bounded teardown, pinned by a test
+//! that hung on the pre-fix code; the reconnect's success path is the
+//! update suite's, U67).
 //!
 //! The window test waits out the real [`RETRY_WINDOW`] — the honest
 //! cost, exactly one such test. The fixture is the daemon suite's
@@ -531,6 +534,110 @@ mod shim {
                 "the shim exits 0 after the EOF — the EOF must reach the \
                  current generation, not die with the stale half"
             );
+            thread::sleep(Duration::from_millis(25));
+        };
+        assert_eq!(status.code(), Some(0), "the completed session ends 0");
+        let mut stderr = String::new();
+        child
+            .stderr
+            .take()
+            .expect("the shim's stderr")
+            .read_to_string(&mut stderr)
+            .expect("read the shim's stderr");
+        assert!(stderr.is_empty(), "the reconnect is silent: {stderr}");
+        stop_daemon(root.path());
+    }
+
+    /// 7. A daemon killed after the connect window is reaped, not left
+    ///    a zombie (U121): the spawned handle is carried for the
+    ///    shim's whole life, so the killed generation is the shim's to
+    ///    reap on the reconnect. The old daemon is a child of the live
+    ///    shim; the reconnect respawns a fresh one, and the old pid
+    ///    must then be gone from the process table while the shim is
+    ///    still alive — the pre-fix shape dropped the handle after the
+    ///    connect window, so the SIGKILLed daemon stayed `<defunct>`
+    ///    until the shim exited.
+    #[test]
+    fn a_daemon_killed_after_the_connect_window_is_reaped() {
+        let root = shim_root();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_todo-mcp"))
+            .arg("--root")
+            .arg(root.path())
+            .arg("--repo")
+            .arg(FIXTURE)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the shim spawns");
+        let mut stdin = child.stdin.take().expect("the shim's stdin");
+        let mut stdout = BufReader::new(child.stdout.take().expect("the shim's stdout"));
+        stdin
+            .write_all(format!("{INITIALIZE}\n{INITIALIZED}\n").as_bytes())
+            .expect("the handshake is sent");
+        let mut handshake = String::new();
+        stdout
+            .read_line(&mut handshake)
+            .expect("the handshake arrives");
+        assert!(
+            handshake.starts_with(r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"#),
+            "{handshake}"
+        );
+        // The daemon dies hard after the connect window closed, so the
+        // live proxy session observes the loss and the reconnect
+        // respawns the daemon.
+        let pids = daemon_pids(root.path());
+        assert_eq!(pids.len(), 1, "one daemon serves the root");
+        let old_daemon = pids[0];
+        let signal = Command::new("/bin/kill")
+            .arg("-9")
+            .arg(old_daemon.to_string())
+            .status()
+            .expect("the signal tool runs");
+        assert!(signal.success(), "the SIGKILL is delivered");
+        // The reconnect's respawn must appear: one new pid, not the
+        // killed one.
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let pids = daemon_pids(root.path());
+            if pids.len() == 1 && pids[0] != old_daemon {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the respawn lands within the bound: {pids:?}"
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+        // With the shim still alive, the old pid must be gone from the
+        // process table. Pre-fix it never was: the connect phase
+        // dropped its Child handle on success, so the SIGKILLed daemon
+        // held its pid as a zombie until the shim exited.
+        let deadline = Instant::now() + EXIT_BOUND;
+        loop {
+            let output = Command::new("ps")
+                .args(["-p", &old_daemon.to_string(), "-o", "stat="])
+                .output()
+                .expect("ps runs");
+            if output.stdout.is_empty() {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the old daemon ({old_daemon}) is reaped while the shim lives; \
+                 ps stat: {}",
+                String::from_utf8_lossy(&output.stdout)
+            );
+            thread::sleep(Duration::from_millis(25));
+        }
+        // The completed session still ends 0, silently.
+        drop(stdin);
+        let deadline = Instant::now() + EXIT_BOUND;
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the shim is waitable") {
+                break status;
+            }
+            assert!(Instant::now() < deadline, "the shim exits 0 after the EOF");
             thread::sleep(Duration::from_millis(25));
         };
         assert_eq!(status.code(), Some(0), "the completed session ends 0");

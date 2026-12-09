@@ -15,6 +15,9 @@
 //! verbatim, the same function with a second caller, so a daemon is
 //! respawned from this binary's path — the freshly installed inode
 //! after an update — within the same [`crate::shim::RETRY_WINDOW`].
+//! The handle on a daemon this shim spawned is carried for the
+//! shim's whole life, and the reconnect reaps the dead generation
+//! before the respawn (U121), so a killed daemon leaves no zombie.
 //! The fresh daemon-side session must be initialized before it will
 //! answer, and the client cannot re-send `initialize` (its session is
 //! established; it must never learn the connection broke), so the
@@ -40,6 +43,7 @@
 //! deliberately no mid-session degraded mode.
 
 use std::path::Path;
+use std::process::Child;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rmcp::model::ProtocolVersion;
@@ -50,7 +54,7 @@ use tokio::sync::Notify;
 use todo_domain::RepoSlug;
 use todo_store::DataRoot;
 
-use super::{ConnectPhase, ShimOutcome, connect};
+use super::{ConnectPhase, ShimOutcome, connect, reap_exited};
 
 /// The reconnect handshake's request id: a string, because the
 /// clients' request ids are numeric — rmcp's client-side id provider
@@ -297,6 +301,7 @@ pub(super) async fn proxy(
     repo: Option<&RepoSlug>,
     cwd: Option<&Path>,
     stream: UnixStream,
+    children: &mut Vec<Child>,
 ) -> ShimOutcome {
     let slot = SocketSlot::shared();
     let mut client_to_daemon = tokio::spawn(copy_client_to_daemon(Arc::clone(&slot)));
@@ -382,11 +387,14 @@ pub(super) async fn proxy(
                     return ShimOutcome::Incomplete;
                 }
                 // The reconnect: the client is still open, the daemon
-                // side ended — the connect phase verbatim (attach,
-                // spawn, retry within the window), then the loop top
-                // runs the handshake-on-behalf and the next
-                // generation.
-                match connect(root, repo, cwd).await {
+                // side ended — reap every carried child that has
+                // exited (the killed generation is this shim's to
+                // reap when it spawned it, U121), then the connect
+                // phase verbatim (attach, spawn, retry within the
+                // window), then the loop top runs the
+                // handshake-on-behalf and the next generation.
+                reap_exited(children);
+                match connect(root, repo, cwd, children).await {
                     ConnectPhase::Connected(next) => {
                         stream = next;
                         reconnecting = true;
