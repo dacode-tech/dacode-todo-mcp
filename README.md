@@ -318,6 +318,32 @@ leave its server process alive holding the store's write lock
 (`ps aux | grep todo-mcp`; kill the orphans, not the opencode
 children).
 
+### Handover instructions in an adopted repo (D33)
+
+A repo already on the store but carrying pre-D33 instructions still
+says "append the handover to `docs/implementation/handover/E<n>.md`".
+Replace that paragraph with this block. The cadence is unchanged —
+produce at the end of the session, consume at cold start, report the
+same five fields in chat — only the medium moves:
+
+> **Handover.** At cold start, call `handover_show` with the live
+> epic's id (or the wave's id): the latest recording per scope is
+> current, and `handover_list` lists every scope. At session end, call
+> `handover_add` against exactly one scope — the epic, or the wave for
+> cross-epic work — with `workspace`, `landed`, `next_step`,
+> `blocked_on` and `unverified`, and report the same five fields to the
+> user. The `docs/implementation/handover/E<n>.md` files are frozen
+> history after the one-time migration; never append to them.
+
+The one-time migration per repo: upgrade to v0.2.0+ (the handover
+tools), back up the data root, `handover_add` the latest entry from
+each `E<n>.md` once, then freeze the files. `import_md` does not
+migrate handovers. Once the binary carrying `search` is installed
+(v0.2.1), add the duplicate check: before recording a follow-up,
+finding or debt, search a distinctive phrase over tasks (closed
+included) and handovers; update, link or close an existing node
+instead of creating a near-duplicate.
+
 ## The progress page
 
 `todo-mcp progress` renders the tracked graph to a page and a JSON
