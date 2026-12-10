@@ -33,14 +33,17 @@ history).
 E19, tracker v2 — session-state integrity and tracker ergonomics (the
 user's 2026-12-08 six-item report; D31–D34 signed) — is closed
 2026-12-09: status aliases and auto-unblocking, waves, handovers and
-search are delivered, and no epic is live. The latest work is E7's
-shim-zombie pair, U121/U122 (67a3528, 4b6a4a9; the store:
-`handover_show` for E7), and the open epics E7/E8/E17 hold only the
-residual items — U49 deferred, U92 blocked on a brew host, and
-U90/U108 deferred on the release setup. E18, public-tree hygiene and
-the history restart (D30, signed 2026-11-08), is closed: the tree
-carries no vendor or internal-project detail, and the history restarts
-as one root commit whose first release is v0.1.2.
+search are delivered. v0.2.0 is published (2026-12-09: waves,
+handovers, FORMAT_VERSION 3); `search` landed after the tag (6336beb)
+and ships in v0.2.1, whose preparation is E17's current work (U127's
+duplicate-check instructions, the version bump and notes). The open
+epics E7/E8/E17 hold only the residual items — U92 blocked on a brew
+host, and U90/U108 deferred on the release setup (the repository is
+public since 2026-12-09; the Homebrew tap and the Apple signing are
+not). E18, public-tree hygiene and the history restart (D30, signed
+2026-11-08), is closed: the tree carries no vendor or internal-project
+detail, and the history restarts as one root commit whose first
+release is v0.1.2.
 The current picture is a query, not a paragraph: `todo-mcp --root
 ~/.local/share/dacode-todo progress --json`. §12 holds one open item,
 D28 (Windows support), gating only the Windows release target; every

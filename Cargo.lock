@@ -697,7 +697,7 @@ dependencies = [
 
 [[package]]
 name = "todo-domain"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "regex",
  "serde",
@@ -705,7 +705,7 @@ dependencies = [
 
 [[package]]
 name = "todo-mcp"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "lexopt",
  "rmcp",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "todo-store"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "dacode-json",
  "serde",
