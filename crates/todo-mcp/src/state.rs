@@ -128,7 +128,10 @@ const INSTRUCTIONS: &str = "You are connected to a deterministic task-graph serv
     `handover_list` lists a repo's recordings by scope. `search` finds \
     open and closed tasks and recorded handovers by a Rust `regex` \
     pattern, optionally narrowed by a `field:` prefix or the task \
-    filters. One epic's \
+    filters. Before adding a task that records a follow-up, finding \
+    or debt, `search` a distinctive phrase first — closed tasks \
+    included — and update, link or close an existing hit instead of \
+    duplicating it. One epic's \
     subtree is `graph_show` with the `epic` parameter — there is no \
     `epic_show` tool; the per-node shows are `repo_show`, `task_show` and \
     `decision_show`. Closing a task requires \
